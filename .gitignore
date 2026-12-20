@@ -1,0 +1,46 @@
+# --- Licensed data: NEVER commit ---
+data/raw/
+data/grid/
+data/processed/
+*.parquet
+*.duckdb
+*.zst
+*.jsonl
+*.csv
+
+# --- Secrets ---
+.env
+.env.*
+*.key
+secrets/
+
+# --- Python ---
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# --- Models and experiments ---
+mlruns/
+*.onnx
+*.pt
+
+# --- Node / web ---
+node_modules/
+web/dist/
+web/.vite/
+
+# --- JetBrains ---
+.idea/
+*.iml
+
+# --- OS ---
+.DS_Store
+Thumbs.db
+
+# Keep the empty data folder tracked
+!data/.gitkeep
