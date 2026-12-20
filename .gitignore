@@ -1,20 +1,46 @@
-# --- Licensed data: NEVER commit ---
+# =============================================================
+# Licensed data and anything derived from it: NEVER commit
+# (GRID data is licensed for hackathon use only)
+# =============================================================
 data/raw/
 data/grid/
 data/processed/
 *.parquet
 *.duckdb
+*.db
+*.sqlite
 *.zst
+*.gz
 *.jsonl
+*.ndjson
 *.csv
 
-# --- Secrets ---
+# Trained models are derived from the data
+*.onnx
+*.pt
+*.pth
+*.pkl
+*.joblib
+*.h5
+*.ckpt
+*.safetensors
+mlruns/
+
+# Notebooks can leak printed data
+.ipynb_checkpoints/
+
+# =============================================================
+# Secrets
+# =============================================================
 .env
 .env.*
 *.key
+*.pem
 secrets/
 
-# --- Python ---
+# =============================================================
+# Python
+# =============================================================
 .venv/
 venv/
 __pycache__/
@@ -24,21 +50,34 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 
-# --- Models and experiments ---
-mlruns/
-*.onnx
-*.pt
-
-# --- Node / web ---
+# =============================================================
+# Node / web
+# =============================================================
 node_modules/
 web/dist/
 web/.vite/
 
-# --- JetBrains ---
-.idea/
-*.iml
+# =============================================================
+# JetBrains
+# The .idea, .junie and .air folders ARE committed as evidence
+# of JetBrains tool use. Only personal or sensitive parts are ignored.
+# =============================================================
+.idea/workspace.xml
+.idea/tasks.xml
+.idea/usage.statistics.xml
+.idea/shelf/
+.idea/httpRequests/
+.idea/dictionaries/
+.idea/dataSources/
+.idea/dataSources.local.xml
+.idea/dataSources.xml
+.idea/sqlDataSources.xml
+.idea/**/dynamic.xml
+.idea/**/uiDesigner.xml
 
-# --- OS ---
+# =============================================================
+# OS
+# =============================================================
 .DS_Store
 Thumbs.db
 
