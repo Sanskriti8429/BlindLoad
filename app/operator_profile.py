@@ -26,8 +26,7 @@ def forward_check(store, map_name):
 
 def profile(store, f):
     gun = f.get("weapon") if f.get("weapon") in GUNS else "operator"
-    names = ("map", "team", "side", "buy", "patch")
-    rounds = {k: i for k, i in store.rounds.items() if all(not f.get(n) or i[n] == f[n] for n in names)}
+    rounds = {k: i for k, i in store.rounds.items() if store.fits(i, f)}
     holders = {k: {pid: who for pid, who in i["guns"].items() if gun in who[2]} for k, i in rounds.items()}
     held = {k: h for k, h in holders.items() if h}
     full = [k for k, i in rounds.items() if i["buy"] == "full"]
@@ -113,5 +112,5 @@ def profile(store, f):
         "spots": find_spots(seen, len(held)) if f.get("map") else [],
         "spot_radius": SPOT_RADIUS, "floor": store.ground.get(f.get("map"), []),
         "patches": sorted({i["patch"] for i in store.rounds.values() if i["patch"]
-                           and all(not f.get(n) or i[n] == f[n] for n in names if n != "patch")}),
+                           and store.fits(i, f, ("patch",))}),
     }

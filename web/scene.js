@@ -153,7 +153,7 @@ function createWorld(stage) {
       if (nor) g.setAttribute("normal", new T.Float32BufferAttribute(nor, 3)); else g.computeVertexNormals();
       return g;
     };
-    const topY = Math.max(...cells.map(c => c[2] || 0), 1);
+    const levels = cells.map(c => c[2] || 0).sort((a, b) => a - b), topY = Math.max(levels[Math.floor(levels.length * 0.9)], 1);
     function top(part, lift, paint) {
       const pos = [], col = [], nor = [];
       for (const [c, r] of part.faces) {
@@ -181,11 +181,11 @@ function createWorld(stage) {
     const floor = cut(v => v - inside + 0.05), wall = cut(v => Math.min(v - rimEdge, inside - v)), whole = cut(v => v - rimEdge);
     const surface = surfaceMaterial();
     add(top(floor, 0, (c, r, h) => {
-      const near = Math.min(1, Math.max(0, (sample(shade, c, r) - 0.42) / 0.5)), t = h / topY, k = 0.42 + 0.58 * near;
-      return [(0.022 + 0.085 * t * t) * k, (0.062 + 0.115 * t) * k, (0.098 + 0.125 * t) * k];
+      const near = Math.min(1, Math.max(0, (sample(shade, c, r) - 0.42) / 0.5)), t = Math.max(0, Math.min(1, h / topY)), k = 0.62 + 0.38 * near;
+      return [(0.05 + 0.10 * t * t) * k, (0.128 + 0.12 * t) * k, (0.19 + 0.12 * t) * k];
     }), surface, false, true);
     const wallHeight = 1.5, solid = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.15, side: T.DoubleSide });
-    add(top(wall, wallHeight, () => [0.12, 0.235, 0.30]), solid, true, true);
+    add(top(wall, wallHeight, () => [0.17, 0.33, 0.42]), solid, true, true);
     add(sides(wall, h => h - 0.05, h => h + wallHeight, [0.02, 0.05, 0.07], [0.08, 0.16, 0.205]), solid, true, true);
     add(sides(whole, () => base, h => h + 0.02, [0.012, 0.025, 0.035], [0.075, 0.13, 0.16]), solid, false, false);
     const line = []; // thin light on top of the wall
@@ -207,7 +207,7 @@ function createWorld(stage) {
     model.add(table);
     scene.add(model);
     sun.target.position.set(box.cx, 0, box.cz);
-    sun.position.set(box.cx - size * 0.62, size * 0.72, box.cz - size * 0.42);
+    sun.position.set(box.cx - size * 0.5, size * 1.05, box.cz - size * 0.34);
     rim.target.position.copy(sun.target.position);
     rim.position.set(box.cx + size, size * 0.35, box.cz + size * 0.7);
     const s = size * 0.72;
@@ -340,20 +340,20 @@ function createWorld(stage) {
       const raised = lift => new T.Vector3(at.x, at.y + lift, at.z);
       put(fans, i, raised(0.14), turnY, (live ? 9 : many ? 3 : 4.4), 1, (live ? 9 : many ? 3 : 4.4), sky, aim ? v * (live ? 0.7 : many ? 0.1 : 0.2) : 0);
       const isDeath = p.kind === "death", isSeen = p.kind === "seen";
-      const small = many ? 0.72 : 1;
+      const small = many ? 0.85 : 1.35;
       put(pins, i, at, 0, small, small, small, isSeen ? pale : sky, live || isDeath || isSeen ? 0 : v);
       put(pawns, i, at, p.kind === "kill" && marks.end[i] ? Math.atan2(-(marks.end[i].z - at.z), marks.end[i].x - at.x) : turnY,
-        2.5 * pop * Math.sqrt(v), 2.5 * pop * Math.sqrt(v), 2.5 * pop * Math.sqrt(v), sky, live && !isDeath ? 0.5 + 0.7 * v : 0);
-      put(rings, i, raised(0.16), 0, isSeen ? 1 : 1.2 + (live ? (1 - v) * 7 : 0), 1, isSeen ? 1 : 1.2 + (live ? (1 - v) * 7 : 0), isDeath ? hot : isSeen ? pale : sky, live ? v * v * 0.8 : isSeen ? v * 0.8 : 0);
-      put(crosses, i, raised(0.35), 0, 1, 1, 1, hot, isDeath ? v : 0);
+        3.6 * pop * Math.sqrt(v), 3.6 * pop * Math.sqrt(v), 3.6 * pop * Math.sqrt(v), sky, live && !isDeath ? 0.5 + 0.7 * v : 0);
+      put(rings, i, raised(0.16), 0, isSeen ? 1.3 : 1.2 + (live ? (1 - v) * 7 : 0), 1, isSeen ? 1.3 : 1.2 + (live ? (1 - v) * 7 : 0), isDeath ? hot : isSeen ? pale : sky, live ? v * v * 0.8 : isSeen ? v * 0.8 : 0);
+      put(crosses, i, raised(0.35), 0, 1.35, 1.35, 1.35, hot, isDeath ? v : 0);
       const to = marks.end[i];
       if (to && v > 0) { // the shot
-        const from = raised(1.6), dir = to.clone().sub(from), len = dir.length(), thick = live ? 0.07 + 0.22 * v * v : 0.075;
+        const from = raised(1.6), dir = to.clone().sub(from), len = dir.length(), thick = live ? 0.09 + 0.3 * v * v : 0.12;
         o.position.copy(from);
         o.quaternion.setFromUnitVectors(new T.Vector3(1, 0, 0), dir.normalize());
         o.scale.set(len, thick, thick); o.updateMatrix();
         lines.setMatrixAt(i, o.matrix);
-        lines.setColorAt(i, tone.copy(sky).multiplyScalar(live ? 2.2 * v * v : 0.5 * v));
+        lines.setColorAt(i, tone.copy(sky).multiplyScalar(live ? 2.4 * v * v : 0.7 * v));
       } else lines.setMatrixAt(i, nothing);
     });
     for (const m of [fans, pins, pawns, rings, lines, crosses]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
@@ -374,7 +374,7 @@ function createWorld(stage) {
   function homeView(flat) {
     const free = Math.max(0.3, (wide - panel) / Math.max(1, tall - topBar - bottomBar)), half = Math.tan(camera.fov * Math.PI / 360) * (tall - topBar - bottomBar) / tall;
     const turned = Math.abs(Math.sin(spin)) > 0.7, w = turned ? box.d : box.w, d = turned ? box.w : box.d;
-    const lean = flat ? 0.0001 : 0.72, distance = 1.17 * Math.max((flat ? d : d * 0.86) / 2 / half, w / 2 / half / free) + (flat ? 0 : 6);
+    const lean = flat ? 0.0001 : 0.72, distance = 1.0 * Math.max((flat ? d : d * 0.86) / 2 / half, w / 2 / half / free) + (flat ? 0 : 6);
     return { target: new T.Vector3(box.cx, 0, box.cz), radius: distance, polar: lean, angle: spin };
   }
   function fly(to, time = 900, arrive = false) {

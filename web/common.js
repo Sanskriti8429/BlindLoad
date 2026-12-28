@@ -237,7 +237,7 @@ function startMap(draw, hover) {
   $("home").hidden = $("top").hidden = !world;
   $("home").onclick = () => world.home();
   $("top").onclick = () => world.top();
-  $("play").onclick = () => playRound(draw);
+  if ($("play")) $("play").onclick = () => playRound(draw);
   const surface = world ? world.canvas : $("canvas");
   surface.onpointermove = e => { if (!e.buttons) hover(e); };
   surface.onpointerleave = surface.onpointerdown = () => { $("tip").hidden = true; };

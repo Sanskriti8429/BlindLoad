@@ -16,11 +16,13 @@ from urllib.parse import parse_qsl, urlsplit
 PROJECT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT))
 from app.operator_profile import profile  # noqa: E402
+from app.radar import Radar  # noqa: E402
 from app.utility import MissingData, Store  # noqa: E402
 
 PAGES = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
          "/app.js": ("app.js", "text/javascript"), "/common.js": ("common.js", "text/javascript"),
          "/operator": ("operator.html", "text/html"), "/operator.js": ("operator.js", "text/javascript"),
+         "/radar": ("radar.html", "text/html"), "/radar.js": ("radar.js", "text/javascript"),
          "/scene.js": ("scene.js", "text/javascript"), "/vendor/three.js": ("vendor/three.js", "text/javascript")}
 PAGES |= {f"/vendor/{name}.woff2": (f"vendor/{name}.woff2", "font/woff2") for name in (
     "saira-latin-400-normal", "saira-latin-600-normal",
@@ -28,6 +30,8 @@ PAGES |= {f"/vendor/{name}.woff2": (f"vendor/{name}.woff2", "font/woff2") for na
 
 
 def make_handler(store, problem=""):
+    radar = Radar(store) if store else None
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             url = urlsplit(self.path)
@@ -37,12 +41,16 @@ def make_handler(store, problem=""):
             if url.path in PAGES:
                 name, kind = PAGES[url.path]
                 return self.reply(200, (PROJECT / "web" / name).read_bytes(), kind)
-            if url.path in ("/api/options", "/api/utility", "/api/operator"):
+            if url.path in ("/api/options", "/api/utility", "/api/operator", "/api/radar", "/api/radar/games", "/api/radar/expect"):
                 if store is None:
                     return self.send(503, {"problem": problem})
                 if url.path == "/api/options":
                     return self.send(200, store.options())
                 filters = dict(parse_qsl(url.query))
+                if url.path.startswith("/api/radar"):
+                    answer = (radar.games() if url.path.endswith("games") else
+                              radar.expect(filters) if url.path.endswith("expect") else radar.forecast(filters))
+                    return self.send(200 if answer is not None else 404, answer)
                 return self.send(200, profile(store, filters) if url.path == "/api/operator" else store.query(filters))
             self.reply(404, b"Not found", "text/plain")
 

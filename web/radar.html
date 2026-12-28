@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BlindLoad Buy Radar</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div class="top"><p class="brand"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M2 5h9l4 4H6v10h9l-4 4H2Z" fill="currentColor"/><path d="M13 14 26 6v16Z" fill="#54cdf7"/></svg>BlindLoad</p>
+    <nav><a href="/radar" aria-current="page">Buy Radar</a><a href="/">Utility</a><a href="/operator">Operator</a></nav>
+    <p id="source">Match data: GRID</p></div>
+  <h1 class="ask">
+    <span>What will</span> <select id="team" aria-label="Team"></select>
+    <span>buy in round</span> <select id="round" aria-label="Round"></select>
+    <span>of</span> <select id="game" aria-label="Match"></select>
+  </h1>
+  <div class="narrow">
+    <label>Forecast using <select id="view"></select></label>
+  </div>
+</header>
+<main id="main">
+  <section class="board" aria-label="Map">
+    <div class="stage">
+      <div class="tools"><button id="rotate" type="button">Rotate</button><button id="top" type="button">Top view</button><button id="home" type="button">3D view</button></div>
+      <canvas id="canvas" role="img" aria-label="Map of where this team used utility before"></canvas>
+      <div id="tip" hidden></div>
+    </div>
+    <p id="legend"></p>
+    <div class="when">
+      <button id="next" class="go" type="button">Reveal</button>
+      <div id="strip" role="group" aria-label="Rounds of this map"></div>
+    </div>
+  </section>
+  <section class="findings" aria-live="polite">
+    <p id="state"></p>
+    <h2 id="call"></h2>
+    <div id="chances"></div>
+    <div id="result" hidden></div>
+    <div id="facts"></div>
+    <ol id="spots"></ol>
+    <p class="note" id="how"></p>
+  </section>
+</main>
+<section id="empty" hidden>
+  <h2>No match data yet</h2>
+  <p id="problem"></p>
+  <p>Run this in the project folder, then restart the app:</p>
+  <pre>python core/parse_match.py --find "VCT Americas - Kickoff 2025" --limit 22</pre>
+</section>
+<script src="/vendor/three.js"></script>
+<script src="/common.js"></script>
+<script src="/scene.js"></script>
+<script src="/radar.js"></script>
+</body>
+</html>

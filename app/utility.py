@@ -138,13 +138,14 @@ class Store:
             if not tables[name] or column not in tables[name][0]:
                 raise MissingData(f"{name}.csv is empty or from an older parser.")
 
+        self.round_rows = tables["rounds"]
         self.team_names, self.rounds, self.floor = {}, {}, defaultdict(set)
         self.sides_in_data = Counter(r["side"] or "blank" for r in tables["rounds"])
         for r in tables["rounds"]:
             self.team_names[r["team_id"]] = r["team"]
             self.rounds[self.key(r)] = {
                 "map": r["map"], "team": r["team_id"], "side": side_of(r["side"]), "buy": r["buy_type"],
-                "patch": r["patch"], "won": r["won"] == "1", "agents": set(), "players": set(),
+                "patch": r["patch"], "started": r.get("started_at", ""), "won": r["won"] == "1", "agents": set(), "players": set(),
                 "pairs": set(), "guns": {}}
         for r in tables["loadouts"]:
             info = self.rounds.get(self.key(r))
@@ -193,6 +194,16 @@ class Store:
     def key(r):
         return (r["series_id"], r["session"], r["game_id"], r["round"], r["team_id"])
 
+    @staticmethod
+    def fits(info, f, skip=()):
+        """Does a round match the filters? 'save' covers eco and light buys."""
+        for name in ("map", "team", "side", "patch"):
+            if f.get(name) and name not in skip and info[name] != f[name]:
+                return False
+        if f.get("buy") and info["buy"] != f["buy"] and not (f["buy"] == "save" and info["buy"] in ("eco", "light")):
+            return False
+        return not f.get("before") or info["started"] < f["before"]
+
     def options(self):
         rounds = Counter((i["team"], i["map"]) for i in self.rounds.values())
         teams = Counter()
@@ -212,7 +223,7 @@ class Store:
     def query(self, f):
         """f holds any of: map, team, side, category, agent, player, ability, buy, time, patch."""
         def round_ok(i, skip=()):
-            return all(not f.get(n) or n in skip or i[n] == f[n] for n in ("map", "team", "side", "buy", "patch"))
+            return self.fits(i, f, skip)
 
         everything = ("category", "agent", "player", "ability")
         in_rounds = [c for c in self.casts if round_ok(c["info"])]
