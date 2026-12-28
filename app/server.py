@@ -68,6 +68,7 @@ def main():
         print("Casts by type:", dict(Counter(c["category"] for c in store.casts).most_common()))
         other = Counter(c["ability"] for c in store.casts if c["category"].startswith("Movement"))
         print("In 'Movement, healing and other':", dict(other.most_common(60)))
+        print("Sides in the data:", dict(store.sides_in_data))
         if not store.aim_ok:
             print("CHECK: aim values are not directions, so aim lines are hidden")
     except MissingData as e:

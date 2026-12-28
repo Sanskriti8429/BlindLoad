@@ -62,7 +62,7 @@ def build_examples(rows):
                 examples.append({
                     "row": r, "label": TO_LABEL[r["buy_type"]],
                     "won_last": int(prev["won"] == "1"), "loss_streak": min(streak, 3),
-                    "score_diff": score, "attacking": int(r["side"] == "attacker"),
+                    "score_diff": score, "attacking": int(r["side"].lower().startswith("att")),
                     "after_pistol": int(no in (2, 14)), "last_of_half": int(no in (12, 24)),
                     "overtime": int(no >= 25),
                     "prev_full": int(before == "full"), "prev_half": int(before == "half"),

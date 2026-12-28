@@ -54,7 +54,9 @@ function tell() {
   const who = data.base_agent ? ` with ${data.base_agent}` : "";
   $("basis").textContent = data.rounds
     ? `Based on ${plural(data.rounds, "round")}${who}. Used in ${data.rounds_used} of them, across ${plural(data.matches, "match").replace("matchs", "matches")}.`
-    : "No rounds match these filters. Clear one to see more.";
+    : data.played
+      ? `The parsed matches have ${plural(data.played, "round")} like this, but nobody used this type of utility in them. Try another type above.`
+      : "The parsed matches have no rounds like this. Try another map, side or filter.";
   $("warning").hidden = !(data.few && data.rounds);
   $("warning").textContent = `Only ${plural(data.rounds, "round")}. Treat this as a hint, not a habit.`;
   $("legend").textContent = style === "dots"

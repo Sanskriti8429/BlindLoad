@@ -21,7 +21,7 @@ CATEGORIES = {
         "razorvine steelgarden gravnet sonicsensor barriermesh barrierorb sloworb chokehold interceptor"),
     "Recon": (
         "reconbolt owldrone hauntedge haunt prowler seize trailblazer seekers zeropoint nullcmd "
-        "stealthdrone fakeout neuraltheft wingman"),
+        "stealthdrone fakeout neuraltheft wingman nightfall"),
     "Smokes": (
         "skysmoke darkcover nebula cosmicdivide poisoncloud toxicscreen viperspit cove hightide "
         "cloudburst ruse"),
@@ -30,7 +30,8 @@ CATEGORIES = {
     "Damage and stall": (
         "snakebite hothands incendiary paintshells blastpack boombot showstopper shockbolt "
         "huntersfury aftershock faultline rollingthunder fragment moshpit meddle blaze gravitywell "
-        "novapulse cascade guidedsalvo specialdelivery armageddon stimbeacon orbitalstrike"),
+        "novapulse cascade guidedsalvo specialdelivery armageddon stimbeacon orbitalstrike "
+        "relaybolt undercut thrash annihilation"),
 }
 CATEGORY_OF = {name: cat for cat, names in CATEGORIES.items() for name in names.split()}
 TIMES = {"setup": "buy phase", "early": "first 20 seconds", "mid": "20 to 40 seconds", "late": "after 40 seconds"}
@@ -43,6 +44,18 @@ class MissingData(Exception):
 
 def category(ability):
     return CATEGORY_OF.get(re.sub(r"[^a-z0-9]", "", ability.lower()), "Movement, healing and other")
+
+
+def side_of(text):
+    """The data may say attacker, attackers, attack... Use one spelling."""
+    text = text.strip().lower()
+    return "attacker" if text.startswith("att") else "defender" if text.startswith("def") else text
+
+
+def tidy(cells):
+    """Drop stray floor squares, such as players falling off the map."""
+    around = [(a, b) for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b]
+    return {(x, y) for x, y in cells if sum((x + a, y + b) in cells for a, b in around) >= 3}
 
 
 def number(text):
@@ -73,10 +86,11 @@ class Store:
                 raise MissingData(f"{name}.csv is empty or from an older parser.")
 
         self.team_names, self.rounds, self.floor = {}, {}, defaultdict(set)
+        self.sides_in_data = Counter(r["side"] or "blank" for r in tables["rounds"])
         for r in tables["rounds"]:
             self.team_names[r["team_id"]] = r["team"]
             self.rounds[self.key(r)] = {
-                "map": r["map"], "team": r["team_id"], "side": r["side"], "buy": r["buy_type"],
+                "map": r["map"], "team": r["team_id"], "side": side_of(r["side"]), "buy": r["buy_type"],
                 "patch": r["patch"], "agents": set(), "players": set(), "pairs": set()}
         for r in tables["loadouts"]:
             info = self.rounds.get(self.key(r))
@@ -104,6 +118,7 @@ class Store:
                 x, y = number(r[f"{who}_x"]), number(r[f"{who}_y"])
                 if x is not None and y is not None:
                     self.floor[r["map"]].add((int(x // 100), int(y // 100)))
+        self.floor = {name: tidy(cells) or cells for name, cells in self.floor.items()}
         # Only draw aim lines if the numbers really are directions (length about 1)
         good = sum(0.9 < n < 1.1 for n in lengths)
         self.aim_ok = bool(lengths) and good / len(lengths) > 0.9
@@ -145,6 +160,7 @@ class Store:
             chosen = [i for i in chosen if f["player"] in i["players"]]
         elif f.get("agent"):
             chosen = [i for i in chosen if f["agent"] in i["agents"]]
+        played = len(chosen)
         owners = {c["agent"] for c in in_rounds if (not f.get("ability") or c["ability"] == f["ability"])
                   and (not f.get("category") or c["category"] == f["category"])}
         if (f.get("ability") or f.get("category")) and not f.get("agent"):
@@ -158,7 +174,7 @@ class Store:
         return {
             "casts": [[round(c["x"]), round(c["y"])] + (self._aim(c["aim"])) +
                       [c["player"], c["agent"], c["ability"], int(c["round"][3]), c["seconds"]] for c in casts],
-            "rounds": len(chosen), "rounds_used": len({c["round"] for c in casts}),
+            "rounds": len(chosen), "played": played, "rounds_used": len({c["round"] for c in casts}),
             "matches": len({c["round"][0] for c in casts}), "few": len(chosen) < FEW_ROUNDS,
             "base_agent": f.get("agent") or (next(iter(owners)) if len(owners) == 1 and
                                              (f.get("ability") or f.get("category")) else ""),

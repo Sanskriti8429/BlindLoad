@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.server import make_handler  # noqa: E402
-from app.utility import MissingData, Store, category, time_of  # noqa: E402
+from app.utility import MissingData, Store, category, side_of, tidy, time_of  # noqa: E402
 from core.parse_match import ABILITY_COLS, KILL_COLS, LOADOUT_COLS, ROUND_COLS  # noqa: E402
 
 
@@ -87,3 +87,16 @@ def test_server(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_unused_utility_is_told_apart_from_no_rounds(tmp_path):
+    s = Store(make_tables(tmp_path))
+    unused = s.query({"map": "haven", "team": "A", "category": "Smokes"})
+    assert (unused["rounds"], unused["played"]) == (0, 10)
+    assert s.query({"map": "bind", "team": "A", "category": "Smokes"})["played"] == 0
+
+
+def test_side_spellings_and_stray_floor():
+    assert [side_of(t) for t in ("Attackers", "defender", "defense", "")] == ["attacker", "defender", "defender", ""]
+    block = {(x, y) for x in range(3) for y in range(3)}
+    assert tidy(block | {(50, 50)}) == block
