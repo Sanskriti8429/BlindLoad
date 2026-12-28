@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BlindLoad players</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Cpath d='M2 5h9l4 4H6v10h9l-4 4H2Z' fill='%238aa'/%3E%3Cpath d='M13 14 26 6v16Z' fill='%2354cdf7'/%3E%3C/svg%3E">
+<meta name="description" content="BlindLoad turns VALORANT match data into scouting a coach can use before the next match.">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div class="top"><p class="brand"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M2 5h9l4 4H6v10h9l-4 4H2Z" fill="currentColor"/><path d="M13 14 26 6v16Z" fill="#54cdf7"/></svg>BlindLoad</p>
+    <nav><a href="/">Game plan</a><a href="/players" aria-current="page">Players</a><a href="/replay">My replay</a><a href="/match">Watch a match</a><details class="menu"><summary>More</summary><div><a href="/utility">Abilities</a><a href="/operator">Sniper</a><a href="/radar">Guess their buy</a><a href="/buy">What to buy</a></div></details></nav>
+    <div id="help"><button id="guide-open" type="button">Help</button><button id="about-open" type="button">About</button></div></div>
+  <h1 class="ask">
+    <span>Meet</span> <select id="team" aria-label="Team"></select>
+    <span>on</span> <select id="map" aria-label="Map"></select>
+    <span>when</span> <select id="side" aria-label="Side"></select>
+  </h1>
+</header>
+<main id="main">
+  <section class="board" aria-label="Map">
+    <div class="stage">
+      <div class="tools"><button id="rotate" type="button">Rotate</button><button id="top" type="button">Top view</button><button id="home" type="button">Whole map</button></div>
+      <canvas id="canvas" role="img" aria-label="Map of where each player usually plays"></canvas>
+      <div id="tip" hidden></div>
+    </div>
+    <p id="legend"></p>
+  </section>
+  <section class="findings" aria-live="polite" id="panel"></section>
+</main>
+<section id="empty" hidden>
+  <h2>No match data yet</h2>
+  <p id="problem"></p>
+  <p>Run this in the project folder, then restart the app:</p>
+  <pre>python core/parse_match.py --find "VCT Americas - Kickoff 2025" --limit 22</pre>
+</section>
+<script src="/vendor/three.js"></script>
+<script src="/common.js"></script>
+<script src="/scene.js"></script>
+<script src="/players.js"></script>
+</body>
+</html>

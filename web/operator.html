@@ -11,15 +11,19 @@
 <body>
 <header>
   <div class="top"><p class="brand"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M2 5h9l4 4H6v10h9l-4 4H2Z" fill="currentColor"/><path d="M13 14 26 6v16Z" fill="#54cdf7"/></svg>BlindLoad</p>
-    <nav><a href="/">Brief</a><a href="/utility">Utility</a><a href="/operator" aria-current="page">Operator</a><a href="/radar">Buy Radar</a></nav>
-    <div id="help"><button id="guide-open" type="button">How to read this</button><button id="about-open" type="button">About</button></div></div>
+    <nav><a href="/">Game plan</a><a href="/players">Players</a><a href="/replay">My replay</a><a href="/match">Watch a match</a><details class="menu"><summary class="on">Sniper</summary><div><a href="/utility">Abilities</a><a href="/operator" aria-current="page">Sniper</a><a href="/radar">Guess their buy</a><a href="/buy">What to buy</a></div></details></nav>
+    <div id="help"><button id="guide-open" type="button">Help</button><button id="about-open" type="button">About</button></div></div>
   <h1 class="ask">
     <span>How does</span> <select id="team" aria-label="Team"></select>
     <span>play the</span> <select id="weapon" aria-label="Gun"></select>
     <span>on</span> <select id="map" aria-label="Map"></select>
     <span>when</span> <select id="side" aria-label="Side"></select>
   </h1>
-  <div class="narrow">
+  <button id="more-open" type="button" aria-expanded="false">More filters</button>
+  <div class="narrow" id="more" hidden>
+    <label>Player <select id="player"></select></label>
+    <label>Agent <select id="agent"></select></label>
+    <label>Team composition <select id="comp"></select></label>
     <label>Buy <select id="buy"></select></label>
     <label>Patch <select id="patch"></select></label>
     <button id="clear" type="button">Clear these filters</button>

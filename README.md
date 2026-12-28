@@ -1,8 +1,8 @@
 # BlindLoad
 
-**Scouting that a VALORANT coach can use before the next match, and a beginner can understand.**
+**Less time scrubbing through video. Scouting that a VALORANT coach can use before the next match, and a beginner can understand.**
 
-BlindLoad turns professional VALORANT and Game Changers match data into plain answers: where a team hides its traps, who holds the sniper rifle, and what they will buy next round. Every answer appears on a 3D map built from the match data, with the number of rounds behind it.
+BlindLoad turns professional VALORANT and Game Changers match data into plain answers: what to buy against this opponent, where they hide their traps, and who holds the sniper rifle. Every answer shows the rounds behind it, and the scouting screens use a 3D map built from the match data, with spike sites and starting areas labeled.
 
 Built for *Cloud9 x JetBrains: Sky's The Limit Hackathon 2026*, **Category 1: VALORANT Tactical Scouting, Utility Placement & Operator Profiler**.
 
@@ -10,16 +10,20 @@ Built for *Cloud9 x JetBrains: Sky's The Limit Hackathon 2026*, **Category 1: VA
 
 ## What it does
 
-| Screen | The question it answers |
+| Screen | What it answers |
 |---|---|
-| **Brief** | What should we know about this team on this map? The main habits in plain words, compared with other teams, each with an idea for how to respond. |
-| **Utility** | Where do they use traps, scouting abilities, smokes and flashes? Repeated spots, a 3D heatmap, and playback of a typical round. |
-| **Operator** | Who holds the Operator (or Odin, Marshal, Outlaw), how often, how far forward, and where? |
-| **Buy Radar** | What will they buy next? Replays a real match round by round: forecast, reasons, then reveal. |
+| **Game plan** | Pick an opponent and a map, then step through their habits one at a time: their trap, their attack, their sniper, their money. Each step shows the place on the map, how often it happens, how that compares with other teams, and what to do about it. Pick Cloud9 or Cloud9 GC to scout ourselves. |
+| **Players** | Meet a team: five figures on the map, each standing where that player spends most time. Open one for a profile with their role, style, favorite places, guns, first fights, kills and deaths. |
+| **Watch a match** | Any loaded professional match, round by round, with ten moving figures in 3D. Every kill gets an instant slow-motion replay from behind the shooter. Click the floor anywhere to see its blind spots. |
+| **My replay** | Add a screen recording of your own match, mark your fights, and see where you keep dying, why, and how professionals do in the same places. The video never leaves your computer. |
+| **Abilities** | Where do they use traps, scouting abilities, smokes and flashes? Repeated spots, a 3D heatmap, and playback of a typical round. |
+| **Sniper** | Who holds the Operator (or Odin, Marshal, Outlaw), how often, where, whether they play forward or patiently in each part of the round, and whether it changes hands. |
+| **Guess their buy** | Replays a real match round by round: a forecast of what they will buy, the reasons, then what really happened. |
+| **What to buy** | Save, half buy or full buy? One pop-up with the gun, shields and credits to keep, based on what this opponent did in the same situation before. |
 
-- **Evidence first.** Every claim shows its rounds, such as "21 of 35". Small samples are marked as hints.
+- **Evidence first.** Every habit can show its rounds, such as "21 of 35". Small samples are marked as hints.
 - **Made for beginners too.** Each screen has a short guide, game words explain themselves, and abilities are described in one line.
-- **Filters** for team, map, side, agent, player, ability, buy type, time in the round and patch.
+- **Filters** for team, map, side, agent, player, team composition, ability, weapon, buy type, time in the round and patch.
 
 ## Run it
 
@@ -44,10 +48,10 @@ git sparse-checkout set val val-ability-supplements meta
 cd ..
 ```
 
-**3. Read some matches.** This takes the 22 matches of one event:
+**3. Read some matches.** This takes one VCT Americas event and one Game Changers event:
 
 ```bash
-python core/parse_match.py --find "VCT Americas - Kickoff 2025" --limit 22
+python core/parse_match.py --find "VCT Americas - Kickoff 2025" "Game Changers NA - Split 1 2026" --limit 60
 ```
 
 Any event or team name from `val/series.csv` works. Each match is checked against GRID's official score and prints `OK` when they agree.
@@ -62,9 +66,11 @@ It opens http://127.0.0.1:8000 in your browser.
 
 ## Try this first
 
-1. On **Brief**, choose a team and a map, then click the first point to fly to it.
-2. Follow its link to **Utility** and press **Play round**.
-3. On **Buy Radar**, make your own guess, press **Reveal**, and see who was right.
+1. On **Game plan**, pick a team and a map. Read the first step, then press **Next**.
+2. Press **Show the proof** to see the rounds behind it and what other teams tried.
+3. Press **Change team or map** and pick **Cloud9** to see what opponents could use against us.
+4. On **Watch a match**, pick a match and press **Play**. Then click the floor.
+5. On **Guess their buy**, make your own guess, then press **Reveal**.
 
 ## How it works
 
@@ -114,7 +120,7 @@ python -m pytest tests
 ## Data and credits
 
 - Match data is provided by **GRID** through the hackathon's data repository. It must not be redistributed, used commercially or used for betting. BlindLoad keeps it on your computer.
-- Maps are drawn from player positions. No Riot artwork is used.
+- Maps are drawn from player positions, and the figures are our own designs, one for each role. No Riot artwork is used.
 - Includes [three.js](https://threejs.org) (MIT) and the Saira fonts (SIL Open Font License). See [web/vendor/LICENSES.txt](web/vendor/LICENSES.txt).
 - BlindLoad's own code is under the [MIT License](LICENSE).
 

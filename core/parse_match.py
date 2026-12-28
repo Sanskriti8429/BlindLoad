@@ -5,6 +5,8 @@
     abilities.csv  one row per ability cast (position and aim direction)
     loadouts.csv   one row per player per round (weapons held when buying ends)
     map_floor.csv  how often players were seen in each square metre of each map
+    tracks.csv     every known position of every player in each round, with the time
+    places.csv     where each side starts, and where the spike is planted
 
 Usage:
     python core/parse_match.py --series 2748743
@@ -31,7 +33,7 @@ PROJECT = Path(__file__).resolve().parent.parent
 ROUND_COLS = [
     "series_id", "session", "game_id", "map", "round", "team_id", "team", "side",
     "started_at", "money_start", "loadout_start", "money_after_buy", "loadout_value",
-    "buy_type", "won", "win_type", "patch",
+    "buy_type", "won", "win_type", "patch", "event",
 ]
 KILL_COLS = [
     "series_id", "session", "game_id", "map", "round", "occurred_at", "seconds_into_round",
@@ -108,7 +110,7 @@ class Metadata:
     """Agents and patches from the dataset's meta/ folder. Works without it."""
 
     def __init__(self, root=None):
-        self.agents, self.patches = {}, {}
+        self.agents, self.patches, self.events = {}, {}, {}
         self.found = False
         folder = Path(root) / "meta" if root else None
         if folder and (folder / "rosters.csv").exists() and (folder / "games.csv").exists():
@@ -117,6 +119,10 @@ class Metadata:
                 self.agents[(r["series_id"], r["game_id"], r["player_id"])] = r["character_name"]
             for r in self._valorant_rows(folder / "games.csv"):
                 self.patches[(r["series_id"], r["game_id"])] = r["patch"]
+        series = Path(root) / "val" / "series.csv" if root else None
+        if series and series.exists():
+            with open(series, newline="", encoding="utf-8-sig") as f:
+                self.events = {r["series_id"]: r["event"] for r in csv.DictReader(f)}
 
     @staticmethod
     def _valorant_rows(path):
@@ -132,6 +138,8 @@ class SeriesParser:
         self.meta = meta or Metadata()
         self.loadouts = {}
         self.other_items = Counter()
+        self.tracks, self.moments = {}, []  # positions by (session, game, round, player); plants and defuses
+        self.places = []  # (session, game, kind, x, y)
         self.floor = Counter()  # (session, game, x, y) in whole metres -> times seen
         self.stashed_weapons = self.no_inventory = 0
         self.session = 0
@@ -211,12 +219,14 @@ class SeriesParser:
         self.locate(ev)
         state = ev.get("seriesState") or {}
         self.add_floor(ev, state)
+        self.add_tracks(at, ev, state)
         if ev.get("includesFullState") and state:
             self.read_state(state)
             self.final[self.session] = state
 
         if kind == "round-started-freezetime":
             self.economy(at, state, after_buy=False)
+            self.add_starts(state)
         elif kind == "round-ended-freezetime":
             self.live_since = at
             self.economy(at, state, after_buy=True)
@@ -236,6 +246,13 @@ class SeriesParser:
             self.add_kill(at, ev)
         elif kind == "player-used-ability":
             self.add_ability(at, ev)
+        elif kind == "player-completed-defuseBomb":
+            self.add_moment("defuse", at, ev)
+        elif kind == "player-completed-explodeBomb":
+            self.add_moment("explode", at, ev)
+        elif kind == "player-completed-plantBomb":
+            self.add_moment("plant", at, ev)
+            self.add_place("spike", self.game_id, dig(ev, "actor", "state", "game", "position"))
 
     def add_floor(self, ev, state):
         spots = [(self.game_id, dig(ev, who, "state", "game", "position")) for who in ("actor", "target")]
@@ -247,6 +264,42 @@ class SeriesParser:
             x, y = dig(pos, "x"), dig(pos, "y")
             if game_id and isinstance(x, (int, float)) and isinstance(y, (int, float)) and (x or y):
                 self.floor[(self.session, game_id, int(x // 100), int(y // 100))] += 1
+
+    def add_moment(self, kind, at, ev):
+        t = seconds_between(self.live_since, at)
+        if t != "":
+            pos = dig(ev, "actor", "state", "game", "position") or {}
+            self.moments.append((self.session, self.game_id, self.round_no, t, kind, ev["actor"].get("id", ""), pos.get("x", ""), pos.get("y", "")))
+
+    def add_tracks(self, at, ev, state):
+        if self.round_no is None:
+            return
+        t = seconds_between(self.live_since, at)
+        seen = [(who.get("id"), dig(who, "state", "game", "position")) for who in (ev.get("actor") or {}, ev.get("target") or {})
+                if who.get("type") == "player"]
+        if ev.get("includesFullState"):
+            seen += [(player["id"], player.get("position")) for game in state.get("games") or [] if game["id"] == self.game_id
+                     for team in game.get("teams") or [] for player in team.get("players") or []]
+        for pid, pos in seen:
+            x, y = dig(pos, "x"), dig(pos, "y")
+            if isinstance(x, (int, float)) and isinstance(y, (int, float)) and (x or y):
+                track = self.tracks.setdefault((self.session, self.game_id, self.round_no, pid), [])
+                if t == "":
+                    track[:] = [(0, round(x), round(y))]  # only the last place before the round goes live
+                else:
+                    track.append((t, round(x), round(y)))
+
+    def add_place(self, kind, game_id, pos):
+        x, y = dig(pos, "x"), dig(pos, "y")
+        if game_id and isinstance(x, (int, float)) and isinstance(y, (int, float)) and (x or y):
+            self.places.append((self.session, game_id, kind, round(x), round(y)))
+
+    def add_starts(self, state):
+        for game in state.get("games") or []:
+            if game["id"] == self.game_id:
+                for team in game.get("teams") or []:
+                    for player in team.get("players") or []:
+                        self.add_place(team.get("side", ""), game["id"], player.get("position"))
 
     def add_loadouts(self, state):
         if self.round_no is None:
@@ -314,6 +367,9 @@ class SeriesParser:
         self.kills = [r for r in self.kills if keep(r)]
         self.abilities = [r for r in self.abilities if keep(r)]
         self.loadouts = {k: r for k, r in self.loadouts.items() if keep(r)}
+        self.tracks = {k: v for k, v in self.tracks.items() if k[:2] != (self.session, game_id)}
+        self.moments = [m for m in self.moments if m[:2] != (self.session, game_id)]
+        self.places = [p for p in self.places if p[:2] != (self.session, game_id)]
         self.floor = Counter({k: n for k, n in self.floor.items() if k[:2] != (self.session, game_id)})
         self.rolled_back += 1
         if self.game_id == game_id:
@@ -324,6 +380,7 @@ class SeriesParser:
             row["map"] = self.maps.get(row["game_id"], "")
             row["team"] = self.team_names.get(row["team_id"], "")
             value = row["loadout_value"]
+            row["event"] = self.meta.events.get(self.series_id, "")
             row["buy_type"] = buy_type(row["round"], None if value == "" else value)
         for row in self.kills:
             damage = row.pop("_damage")
@@ -393,14 +450,15 @@ def find_series(root, text, limit):
         hits = [r["series_id"] for r in csv.DictReader(f)
                 if text.lower() in f"{r['event']} {r['stage']} {r['teams']}".lower()]
     print(f"{len(hits)} matches contain '{text}', using {min(limit, len(hits))}")
-    return hits[:limit]
+    return hits[-limit:]  # the newest ones
 
 
 def main():
     ap = argparse.ArgumentParser(description="BlindLoad match parser")
     ap.add_argument("--series", nargs="+", default=[], help="one or more GRID series ids")
-    ap.add_argument("--find", help="pick matches whose event, stage or teams contain this text")
-    ap.add_argument("--limit", type=int, default=5, help="most matches to take with --find")
+    ap.add_argument("--find", nargs="+", default=[], metavar="TEXT",
+                    help="pick matches whose event, stage or teams contain this text; several texts are allowed")
+    ap.add_argument("--limit", type=int, default=5, help="most matches to take for each --find text")
     ap.add_argument("--data-dir", default=default_data_dir())
     ap.add_argument("--out", default=str(PROJECT / "data" / "processed"))
     args = ap.parse_args()
@@ -408,13 +466,13 @@ def main():
     root = Path(args.data_dir)
     if not (root / "val").exists():
         raise SystemExit(f"No match data found in {root}. See 'Get the hackathon data' in README.md.")
-    ids = args.series + (find_series(root, args.find, args.limit) if args.find else [])
+    ids = args.series + [sid for text in args.find for sid in find_series(root, text, args.limit)]
     if not ids:
         raise SystemExit("Choose matches with --series ID or --find TEXT")
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    floor = Counter()
+    floor, places, tracks, moments = Counter(), [], [], []
     totals, sources, buys, other_items, blanks = Counter(), Counter(), Counter(), Counter(), Counter()
     meta = Metadata(root)
     if not meta.found:
@@ -425,7 +483,8 @@ def main():
         writers = {name: csv.DictWriter(files[name], cols) for name, cols in tables}
         for w in writers.values():
             w.writeheader()
-        for sid in dict.fromkeys(ids):
+        ids = list(dict.fromkeys(ids))
+        for number, sid in enumerate(ids, 1):
             if not (root / "val" / f"events_{sid}_grid.jsonl.zst").exists():
                 print(f"{sid}: no such match file, skipped")
                 continue
@@ -442,11 +501,14 @@ def main():
             blanks["player snapshots without an inventory"] += p.no_inventory
             blanks["guns marked as stashed"] += p.stashed_weapons
             other_items.update(p.other_items)
+            tracks += [(sid, *key, ";".join(f"{t},{x},{y}" for t, x, y in track)) for key, track in p.tracks.items()]
+            moments += [(sid, *m) for m in p.moments]
+            places += [(p.maps.get(g, ""), kind, x, y) for _, g, kind, x, y in p.places]
             for (_, game_id, x, y), n in p.floor.items():
                 floor[(p.maps.get(game_id, ""), x, y)] += n
             sources.update(r["weapon_from"] or "unknown" for r in p.kills)
             buys.update(r["buy_type"] or "missing" for r in p.rounds.values())
-            print(f"{sid}: {len(p.rounds)} team-rounds, {len(p.kills)} kills, {len(p.abilities)} abilities, "
+            print(f"[{number}/{len(ids)}] {sid}: {len(p.rounds)} team-rounds, {len(p.kills)} kills, {len(p.abilities)} abilities, "
                   f"{len(p.loadouts)} loadouts"
                   + (f", {p.rolled_back} abandoned map(s) removed" if p.rolled_back else ""))
             problems = p.warnings()
@@ -462,6 +524,18 @@ def main():
         w = csv.writer(f)
         w.writerow(["map", "x", "y", "count"])
         w.writerows([*key, n] for key, n in sorted(floor.items()))
+    with open(out / "tracks.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["series_id", "session", "game_id", "round", "player_id", "track"])
+        w.writerows(tracks)
+    with open(out / "moments.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["series_id", "session", "game_id", "round", "seconds", "kind", "player_id", "x", "y"])
+        w.writerows(moments)
+    with open(out / "places.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["map", "kind", "x", "y"])
+        w.writerows(places)
     print(f"\nSaved to {out}")
     print("Map squares seen:", dict(Counter(name for name, _, _ in floor)))
     print("Rows:", dict(totals))

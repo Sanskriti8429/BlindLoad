@@ -38,6 +38,7 @@ function shareLine(box, n, of) {
 const whenText = when => when === "setup" ? "usually in the buy phase"
   : when < 2 ? "usually as the round starts" : `usually ${when} seconds in`;
 
+let atlas = {}; // names to show on each map
 let world = null; // the 3D map, or null when this computer cannot show it
 let picked = -1; // the spot being looked at, or -1
 function listSpots(spots, text, redraw) {
@@ -137,7 +138,7 @@ function floorLayer(cells, turns, w, h, dpr) {
   const floor = cells.map(([x, y]) => turn(x * 100 + 50, y * 100 + 50, turns));
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
   for (const [x, y] of floor) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-  const padX = 40, padTop = w < 600 ? 104 : 60, padBottom = 44;
+  const small = h < 450, padX = small ? 18 : 40, padTop = small ? 20 : w < 600 ? 104 : 60, padBottom = small ? 30 : 44;
   const k = Math.min((w - 2 * padX) / (x1 - x0 || 1), (h - padTop - padBottom) / (y1 - y0 || 1));
   const ox = (w - k * (x1 - x0)) / 2, oy = padTop + (h - padTop - padBottom - k * (y1 - y0)) / 2;
   const W = Math.round(w * dpr), H = Math.round(h * dpr), cell = 100 * k * dpr;
@@ -235,6 +236,11 @@ function showTip(best, mx, my, width, text) {
   tip.style.top = Math.max(4, my - 56) + "px";
 }
 
+function setGround(cells, map) {
+  world?.ground(cells);
+  world?.places(atlas[map] || []);
+}
+
 // Wires the buttons both screens share
 function startMap(draw, hover) {
   world = createWorld(document.querySelector(".stage"));
@@ -262,13 +268,28 @@ function remember(ids) {
   document.querySelectorAll("nav a").forEach(a => { a.href = a.pathname + "?" + shared; });
 }
 
+// Long lists of agents, such as a team composition
+function fillComps(list) {
+  const now = $("comp").value;
+  if (now && !list.some(c => c.value === now)) list = [{ value: now, count: 0 }, ...list];
+  fill("comp", [["", "Any"], ...list.map(c => [c.value, `${c.value.split(";").map(title).join(", ")} (${c.count})`])], now);
+}
+
+// The smaller filters stay out of the way until someone wants them
+function foldFilters() {
+  const open = $("more-open"), box = $("more");
+  const set = on => { box.hidden = !on; open.setAttribute("aria-expanded", on); open.textContent = on ? "Fewer filters" : "More filters"; };
+  open.onclick = () => set(box.hidden);
+  set([...box.querySelectorAll("select")].some(s => given.get(s.id)));
+}
+
 async function getOptions() { // null, with instructions on screen, when there is no data
   const res = await fetch("/api/options"), options = await res.json();
-  if (res.ok) return options;
+  if (res.ok) { atlas = options.places || {}; return options; }
   $("problem").textContent = options.problem;
   $("empty").hidden = false;
   $("main").hidden = true;
-  document.querySelector(".ask").hidden = document.querySelector(".narrow").hidden = true;
+  document.querySelectorAll(".ask, .narrow").forEach(e => { e.hidden = true; });
   return null;
 }
 
@@ -337,10 +358,26 @@ function explain(...roots) {
 }
 
 const GUIDES = {
-  "/": ["Your scouting brief", ["Pick the team you're about to play, and a map.",
-    "Each point on the right is a habit: something they do again and again. The big number is how often.",
-    "Compare it with other teams. A big gap means the habit is special to them.",
-    "Click a point to fly to it on the map, or open the full details."]],
+  "/buy": ["One answer: what to buy", ["Say who we're playing, which round we're planning for, and how many credits each player has.",
+    "Say how last round went. BlindLoad finds earlier rounds where this team was in the same situation.",
+    "Press the button. You'll see save, half buy or full buy, with the exact gun and shields.",
+    "The other screens show where this team plays and what they do with their abilities."]],
+  "/": ["Your game plan", ["Pick who we're playing, then the map.",
+    "You'll see one habit at a time: what they do, where, and how often. Ten blocks stand for ten rounds.",
+    "The box on the right says what to do about it.",
+    "Press Next for the next habit. Press Show the proof to see the numbers behind it."]],
+  "/players": ["Who you're up against", ["Each figure is one player, standing where they spend most of their time.",
+    "Click a player on the right to see how they play: their role, their guns and their habits.",
+    "On a profile, blue lines are their kills and red crosses are where they died.",
+    "Switch between defending and attacking at the top. Most players stand somewhere different."]],
+  "/match": ["Watch a real match", ["Pick a match, then a round, and press Play. Orange figures attack and green ones defend.",
+    "At every kill the picture stops and shows it again up close, in slow motion. You can turn that off.",
+    "Click any kill in the list to jump straight to its replay.",
+    "Click anywhere on the floor to see its blind spots: blue is what you can see from there, red is where an enemy could hide."]],
+  "/replay": ["Learn from your own match", ["Add a screen recording of your game. It never leaves this computer.",
+    "Watch it, at double speed if you like. Press D when you die and K when you get a kill.",
+    "The video pauses. Click the map where you were, and it carries on.",
+    "Press See what to fix. You'll see where you keep dying, and how pros do in the same places."]],
   "/utility": ["Where they use their abilities", ["Fill in the question at the top: which team, what type of ability, which map and side.",
     "Each pin is one use of an ability, placed where the player stood. The beam shows where they were aiming.",
     "Amber circles are places they keep going back to. Those are the ones to plan for.",
@@ -391,6 +428,31 @@ function closer(box, text) {
   $("word-tip").hidden = true;
   $("guide-open").onclick = showGuide;
   $("about-open").onclick = showAbout;
+}
+// Closes the More menu when you click elsewhere
+document.addEventListener("click", e => { document.querySelectorAll("details.menu[open]").forEach(d => { if (!d.contains(e.target)) d.open = false; }); });
+const store = { // small things worth keeping between visits; some browsers block this
+  get(key) { try { return JSON.parse(localStorage.getItem("blindload-" + key)); } catch { return null; } },
+  set(key, value) { try { localStorage.setItem("blindload-" + key, JSON.stringify(value)); } catch { /* not kept */ } },
+};
+// A small picture of a map, for tiles
+function outline(canvas, cells) {
+  const w = canvas.width = canvas.clientWidth * 2, h = canvas.height = canvas.clientHeight * 2, g = canvas.getContext("2d");
+  const at = cells.map(([x, y]) => [y, -x]), xs = at.map(p => p[0]), ys = at.map(p => p[1]);
+  const x0 = Math.min(...xs), y0 = Math.min(...ys), k = Math.min(w / (Math.max(...xs) - x0 + 2), h / (Math.max(...ys) - y0 + 2));
+  const ox = (w - k * (Math.max(...xs) - x0)) / 2, oy = (h - k * (Math.max(...ys) - y0)) / 2;
+  g.fillStyle = "#4d8ba3";
+  for (const [x, y] of at) g.fillRect(ox + (x - x0) * k - k * 0.6, oy + (y - y0) * k - k * 0.6, k * 1.2, k * 1.2);
+}
+function mapTile(name, note, thumb, onPick) {
+  const b = document.createElement("button"), c = make(b, "canvas");
+  b.type = "button";
+  b.className = "map";
+  make(b, "b", "", title(name));
+  make(b, "span", "", note);
+  b.onclick = onPick;
+  requestAnimationFrame(() => outline(c, thumb));
+  return b;
 }
 function welcome() { // the guide opens by itself once, on the first visit
   try {

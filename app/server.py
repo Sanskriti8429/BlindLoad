@@ -17,12 +17,20 @@ from urllib.parse import parse_qsl, urlsplit
 
 PROJECT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT))
+from app.advice import Advisor  # noqa: E402
 from app.brief import brief  # noqa: E402
+from app.match import Matches  # noqa: E402
 from app.operator_profile import profile  # noqa: E402
+from app.players import Players  # noqa: E402
+from app.replay import review  # noqa: E402
 from app.radar import Radar  # noqa: E402
 from app.utility import MissingData, Store  # noqa: E402
 
-PAGES = {"/": ("index.html", "text/html"), "/home.js": ("home.js", "text/javascript"),
+PAGES = {"/": ("index.html", "text/html"), "/buy.js": ("buy.js", "text/javascript"),
+         "/match": ("match.html", "text/html"), "/match.js": ("match.js", "text/javascript"),
+         "/players": ("players.html", "text/html"), "/players.js": ("players.js", "text/javascript"),
+         "/replay": ("replay.html", "text/html"), "/replay.js": ("replay.js", "text/javascript"),
+         "/buy": ("buy.html", "text/html"), "/brief.js": ("brief.js", "text/javascript"),
          "/utility": ("utility.html", "text/html"), "/style.css": ("style.css", "text/css"),
          "/app.js": ("app.js", "text/javascript"), "/common.js": ("common.js", "text/javascript"),
          "/operator": ("operator.html", "text/html"), "/operator.js": ("operator.js", "text/javascript"),
@@ -35,6 +43,10 @@ PAGES |= {f"/vendor/{name}.woff2": (f"vendor/{name}.woff2", "font/woff2") for na
 
 def make_handler(store, problem=""):
     radar = Radar(store) if store else None
+    advisor = Advisor(store, radar.examples) if store else None
+    players = Players(store) if store else None
+    matches = Matches(store, players) if store else None
+    briefs = {}  # the data never changes while the app runs, so each brief is worked out once
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -46,14 +58,30 @@ def make_handler(store, problem=""):
                 name, kind = PAGES[url.path]
                 return self.reply(200, (PROJECT / "web" / name).read_bytes(), kind)
             if url.path in ("/api/options", "/api/utility", "/api/operator", "/api/radar", "/api/radar/games", "/api/radar/expect",
-                            "/api/brief"):
+                            "/api/brief", "/api/advice", "/api/lineup", "/api/player", "/api/replay", "/api/ground",
+                            "/api/matches", "/api/match", "/api/round"):
                 if store is None:
                     return self.send(503, {"problem": problem})
                 if url.path == "/api/options":
                     return self.send(200, store.options())
                 filters = dict(parse_qsl(url.query))
+                if url.path in ("/api/lineup", "/api/player", "/api/replay"):
+                    answer = (players.lineup(filters) if url.path == "/api/lineup" else
+                              players.profile(filters) if url.path == "/api/player" else review(players, filters))
+                    return self.send(200 if answer else 404, answer)
+                if url.path in ("/api/matches", "/api/match", "/api/round"):
+                    number = filters.get("round", "")
+                    answer = (matches.list() if url.path == "/api/matches" else matches.rounds(filters.get("game")) if url.path == "/api/match"
+                              else matches.round(filters.get("game"), int(number)) if number.isdigit() else None)
+                    return self.send(200 if answer else 404, answer)
+                if url.path == "/api/ground":
+                    return self.send(200, {"floor": store.ground.get(filters.get("map"), [])})
+                if url.path == "/api/advice":
+                    answer = advisor.advise(filters)
+                    return self.send(200 if answer else 400, answer)
                 if url.path == "/api/brief":
-                    answer = brief(store, radar.examples, filters)
+                    key = (filters.get("team"), filters.get("map"))
+                    answer = briefs[key] = briefs.get(key) or brief(store, radar.examples, filters)
                     return self.send(200 if answer else 404, answer)
                 if url.path.startswith("/api/radar"):
                     answer = (radar.games() if url.path.endswith("games") else
@@ -70,7 +98,7 @@ def make_handler(store, problem=""):
             self.send_header("Content-Type", kind if kind.startswith("font") else f"{kind}; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
+            self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(body)

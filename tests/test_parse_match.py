@@ -154,6 +154,7 @@ def test_loadouts_agents_and_patch(tmp_path):
     assert [(r["round"], r["weapons"], r["agent"], r["side"], r["map"]) for r in rows] == [
         (1, "ghost;operator", "Jett", "attacker", "haven"), (2, "ghost;operator", "Jett", "attacker", "haven")]
     assert {(x, y) for _, _, x, y in p.floor} == {(0, 0)} and sum(p.floor.values()) == 10
+    assert p.places == []  # this invented player has no position
     assert p.other_items == {"knife": 2} and p.stashed_weapons == 2
     assert (p.kills[0]["killer_agent"], p.kills[0]["victim_agent"], p.abilities[0]["agent"]) == ("Jett", "Sage", "Jett")
     assert all(r["patch"] == "10.0" for rows in p.tables().values() for r in rows)
@@ -185,4 +186,17 @@ def test_abandoned_map_loadouts_are_removed(tmp_path):
     f.games.clear()
     f.add("series-!started-game", target={"id": "bad"}, full=True)
     p = parse_with(tmp_path, f)
-    assert p.loadouts == {} and not p.floor
+    assert p.loadouts == {} and not p.floor and not p.places and not p.tracks and not p.moments
+
+
+def test_tracks_hold_times_and_only_one_place_before_the_round(tmp_path):
+    f = Feed()
+    f.start("g1")
+    f.round("g1", 1, 3000)
+    for env in f.envs:
+        for who in ("actor", "target"):
+            if env["events"][0][who].get("id") in ("a1", "b1"):
+                env["events"][0][who]["type"] = "player"
+    p = parse_with(tmp_path, f)
+    track = p.tracks[(1, "g1", 1, "a1")]
+    assert [x for _, x, _ in track] == [5, 10, 10] and track[0][0] > 0

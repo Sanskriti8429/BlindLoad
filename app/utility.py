@@ -39,6 +39,26 @@ TIMES = {"setup": "buy phase", "early": "first 20 seconds", "mid": "20 to 40 sec
 NEEDED = {"rounds": "loadout_start", "kills": "killer_agent", "abilities": "agent", "loadouts": "weapons"}
 
 
+def landmarks(rows):
+    """Labels for a map: where each side starts, and up to three spike sites."""
+    out = []
+    for side, text in (("attacker", "Attackers start"), ("defender", "Defenders start")):
+        xy = np.array([(x, y) for kind, x, y in rows if side_of(kind) == side], dtype=float)
+        if len(xy) >= 5:
+            out.append({"kind": side, "text": text, "x": round(float(np.median(xy[:, 0]))), "y": round(float(np.median(xy[:, 1])))})
+    plants = np.array([(x, y) for kind, x, y in rows if kind == "spike"], dtype=float)
+    total = len(plants)
+    while len(plants) and sum(p["kind"] == "site" for p in out) < 3:
+        far = np.hypot(plants[:, None, 0] - plants[None, :, 0], plants[:, None, 1] - plants[None, :, 1])
+        group = far[np.argmax((far <= 1200).sum(axis=1))] <= 1200
+        if group.sum() < max(3, 0.08 * total):
+            break
+        middle = np.median(plants[group], axis=0)
+        out.append({"kind": "site", "text": "Spike site", "x": round(float(middle[0])), "y": round(float(middle[1]))})
+        plants = plants[np.hypot(*(plants - middle).T) > 2000]
+    return out
+
+
 class MissingData(Exception):
     pass
 
@@ -124,6 +144,17 @@ def time_of(seconds):
     return "early" if seconds < 20 else "mid" if seconds < 40 else "late"
 
 
+class Track:
+    """Positions kept as text until someone watches that round: there are very many."""
+    __slots__ = ("text",)
+
+    def __init__(self, text):
+        self.text = text
+
+    def __iter__(self):
+        return (tuple(map(float, part.split(","))) for part in self.text.split(";") if part)
+
+
 class Store:
     """The parsed tables, held in memory and ready to filter."""
 
@@ -146,7 +177,8 @@ class Store:
             self.rounds[self.key(r)] = {
                 "map": r["map"], "team": r["team_id"], "side": side_of(r["side"]), "buy": r["buy_type"],
                 "patch": r["patch"], "started": r.get("started_at", ""), "won": r["won"] == "1", "agents": set(), "players": set(),
-                "pairs": set(), "guns": {}}
+                "pairs": set(), "guns": {}, "comp": "",
+                "league": "gc" if "game changers" in r.get("event", "").lower() else "vct"}
         for r in tables["loadouts"]:
             info = self.rounds.get(self.key(r))
             if info:
@@ -155,6 +187,8 @@ class Store:
                 info["pairs"].add((r["player"], r["agent"]))
                 info["guns"][r["player_id"]] = (r["player"], r["agent"], r["weapons"].split(";"))
 
+        for info in self.rounds.values():
+            info["comp"] = ";".join(sorted(a for a in info["agents"] if a))
         self.casts, lengths, heights = [], [], defaultdict(lambda: defaultdict(list))
         for r in tables["abilities"]:
             x, y, info = number(r["x"]), number(r["y"]), self.rounds.get(self.key(r))
@@ -184,6 +218,23 @@ class Store:
             with open(floor_file, newline="", encoding="utf-8") as f:
                 for r in csv.DictReader(f):
                     self.floor[r["map"]].add((int(r["x"]), int(r["y"])))
+        self.tracks, self.moments = {}, defaultdict(list)
+        if (Path(folder) / "tracks.csv").exists():
+            with open(Path(folder) / "tracks.csv", newline="", encoding="utf-8") as f:
+                for r in csv.DictReader(f):
+                    self.tracks[(r["series_id"], r["session"], r["game_id"], r["round"], r["player_id"])] = Track(r["track"])
+        if (Path(folder) / "moments.csv").exists():
+            with open(Path(folder) / "moments.csv", newline="", encoding="utf-8") as f:
+                for r in csv.DictReader(f):
+                    self.moments[(r["series_id"], r["session"], r["game_id"], r["round"])].append(
+                        {"t": float(r["seconds"]), "kind": r["kind"], "player": r["player_id"], "x": number(r["x"]), "y": number(r["y"])})
+        place_file, self.places = Path(folder) / "places.csv", {}
+        if place_file.exists():
+            found = defaultdict(list)
+            with open(place_file, newline="", encoding="utf-8") as f:
+                for r in csv.DictReader(f):
+                    found[r["map"]].append((r["kind"], float(r["x"]), float(r["y"])))
+            self.places = {name: landmarks(rows) for name, rows in found.items()}
         self.floor = {name: tidy(cells) or cells for name, cells in self.floor.items()}
         self.ground = {name: ground(cells, heights[name]) for name, cells in self.floor.items()}
         # Only draw aim lines if the numbers really are directions (length about 1)
@@ -197,12 +248,41 @@ class Store:
     @staticmethod
     def fits(info, f, skip=()):
         """Does a round match the filters? 'save' covers eco and light buys."""
-        for name in ("map", "team", "side", "patch"):
+        for name in ("map", "team", "side", "patch", "comp"):
             if f.get(name) and name not in skip and info[name] != f[name]:
                 return False
         if f.get("buy") and info["buy"] != f["buy"] and not (f["buy"] == "save" and info["buy"] in ("eco", "light")):
             return False
         return not f.get("before") or info["started"] < f["before"]
+
+    def is_us(self, team):
+        """Cloud9 and Cloud9 GC: the teams this tool is for."""
+        return self.team_names.get(team, "").lower().startswith("cloud9")
+
+    def comps(self, f):
+        """The agent line-ups used in rounds that match every other filter."""
+        found = Counter(i["comp"] for i in self.rounds.values() if i["comp"] and self.fits(i, f, ("comp",)))
+        return [{"value": c, "count": n} for c, n in found.most_common(12)]
+
+    def where(self, map_name, x, y):
+        """A place in words, from the nearest landmark."""
+        near = sorted((math.hypot(p["x"] - x, p["y"] - y) / 100, p["kind"]) for p in self.places.get(map_name, []))
+        sites = [d for d, kind in near if kind == "site"]
+        if sites and sites[0] < 12:
+            return "on a spike site"
+        if near and near[0][1] != "site" and near[0][0] < 15:
+            return f"at the {near[0][1]}s' start"
+        if sites and sites[0] < 28:
+            return "just outside a spike site"
+        starts = {kind: d for d, kind in near if kind != "site"}
+        if len(starts) == 2:
+            a, d = starts["attacker"], starts["defender"]
+            return "between the spike sites" if 0.7 < a / d < 1.4 else "on the attackers' side of the map" if a < d else "on the defenders' side of the map"
+        return ""
+
+    def thumb(self, map_name):
+        """A tiny outline of the map, in 3-metre squares."""
+        return sorted({(x // 3, y // 3) for x, y in self.floor.get(map_name, ())})
 
     def options(self):
         rounds = Counter((i["team"], i["map"]) for i in self.rounds.values())
@@ -212,13 +292,14 @@ class Store:
         names = Counter(self.team_names.values())
         label = lambda t: self.team_names[t] if names[self.team_names[t]] == 1 else f"{self.team_names[t]} ({t})"
         return {
-            "teams": [{"id": t, "name": label(t), "rounds": n} for t, n in
+            "teams": [{"id": t, "name": label(t), "rounds": n, "us": self.is_us(t)} for t, n in
                       sorted(teams.items(), key=lambda kv: label(kv[0]).lower())],
             "maps": {t: [m for (tt, m), _ in rounds.most_common() if tt == t] for t in teams},
             "map_rounds": {t: {m: n for (tt, m), n in rounds.items() if tt == t} for t in teams},
             "all_maps": [m for m, _ in Counter(i["map"] for i in self.rounds.values()).most_common()],
             "categories": list(CATEGORIES) + ["Movement, healing and other"],
             "matches": len({k[0] for k in self.rounds}),
+            "places": self.places, "thumbs": {m: self.thumb(m) for m in {i["map"] for i in self.rounds.values()}},
         }
 
     def query(self, f):
@@ -257,11 +338,12 @@ class Store:
             "matches": len({c["round"][0] for c in casts}), "few": len(chosen) < FEW_ROUNDS,
             "base_agent": f.get("agent") or (next(iter(owners)) if len(owners) == 1 and
                                              (f.get("ability") or f.get("category")) else ""),
-            "spots": find_spots(casts, len(chosen)), "spot_radius": SPOT_RADIUS,
+            "spots": find_spots(casts if f.get("time") == "setup" else [c for c in casts if not at_start(c)], len(chosen)),
+            "spot_radius": SPOT_RADIUS,
             "timeline": timeline(c["seconds"] for c in in_rounds
                                  if all(not f.get(n) or c[n] == f[n] for n in everything)),
             "floor": self.ground.get(f.get("map"), []), "aim_ok": self.aim_ok,
-            "choices": {n: choices(n) for n in ("agent", "player", "ability")},
+            "choices": {n: choices(n) for n in ("agent", "player", "ability")}, "comps": self.comps(f),
             "patches": sorted({i["patch"] for i in self.rounds.values() if round_ok(i, ("patch",)) and i["patch"]}),
         }
 
@@ -271,6 +353,12 @@ class Store:
             return [0, 0]
         size = math.hypot(ax, ay)
         return [round(ax / size, 2), round(ay / size, 2)] if size > 0.05 else [0, 0]
+
+
+def at_start(cast):
+    """Attackers all stand at their start before the round and just after, so
+    casts from there say nothing about where they like to play."""
+    return cast["info"]["side"] == "attacker" and (cast["seconds"] is None or cast["seconds"] < 5)
 
 
 def timeline(times):
