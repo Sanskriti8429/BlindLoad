@@ -7,7 +7,7 @@ import pytest
 
 zstandard = pytest.importorskip("zstandard")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from core.parse_match import buy_type, parse_series  # noqa: E402
+from core.parse_match import Metadata, buy_type, parse_series  # noqa: E402
 
 
 class Feed:
@@ -120,3 +120,67 @@ def test_mismatch_is_reported(tmp_path):
 def test_buy_type():
     assert [buy_type(5, v) for v in (4999, 5000, 10000, 20000)] == ["eco", "light", "half", "full"]
     assert buy_type(13, 4000) == "pistol"
+
+
+def give(feed, items):
+    """Put one invented player with these items in the latest map."""
+    feed.games[-1]["teams"][0]["players"] = [
+        {"id": "a1", "name": "a1", "loadoutValue": 4700, "inventory": {"items": items}}]
+
+
+def write_meta(tmp_path, title="val", game="g1"):
+    folder = tmp_path / "meta"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "rosters.csv").write_text(
+        "title,series_id,game_id,player_id,character_name\n"
+        f"{title},1,{game},a1,Jett\n{title},1,{game},b1,Sage\n", encoding="utf-8")
+    (folder / "games.csv").write_text(f"title,series_id,game_id,patch\n{title},1,{game},10.0\n", encoding="utf-8")
+    return Metadata(tmp_path)
+
+
+def parse_with(tmp_path, feed, meta=None):
+    write(tmp_path / "val" / "events_1_grid.jsonl.zst", feed.envs)
+    return parse_series(tmp_path, "1", meta)
+
+
+def test_loadouts_agents_and_patch(tmp_path):
+    f = Feed()
+    f.start("g1")
+    give(f, [{"name": "operator", "stashed": True}, {"name": "Ghost"}, {"name": "knife"}])
+    f.round("g1", 1, 3000)
+    f.round("g1", 2, 3000)
+    p = parse_with(tmp_path, f, write_meta(tmp_path))
+    rows = p.tables()["loadouts"]
+    assert [(r["round"], r["weapons"], r["agent"], r["side"], r["map"]) for r in rows] == [
+        (1, "ghost;operator", "Jett", "attacker", "haven"), (2, "ghost;operator", "Jett", "attacker", "haven")]
+    assert p.other_items == {"knife": 2} and p.stashed_weapons == 2
+    assert (p.kills[0]["killer_agent"], p.kills[0]["victim_agent"], p.abilities[0]["agent"]) == ("Jett", "Sage", "Jett")
+    assert all(r["patch"] == "10.0" for rows in p.tables().values() for r in rows)
+
+
+def test_league_of_legends_metadata_is_ignored(tmp_path):
+    f = Feed()
+    f.start("g1")
+    f.round("g1", 1, 3000)
+    p = parse_with(tmp_path, f, write_meta(tmp_path, title="lol"))
+    assert p.kills[0]["killer_agent"] == "" and p.kills[0]["patch"] == ""
+
+
+def test_works_without_metadata_or_inventory(tmp_path):
+    f = Feed()
+    f.start("g1")
+    f.games[-1]["teams"][0]["players"] = [{"id": "a1", "name": "a1"}]
+    f.round("g1", 1, 3000)
+    p = parse_with(tmp_path, f, Metadata(tmp_path))
+    assert not p.meta.found and p.no_inventory == 1
+    assert p.tables()["loadouts"][0]["weapons"] == ""
+
+
+def test_abandoned_map_loadouts_are_removed(tmp_path):
+    f = Feed()
+    f.start("bad")
+    give(f, [{"name": "vandal"}])
+    f.round("bad", 1, 3000)
+    f.games.clear()
+    f.add("series-!started-game", target={"id": "bad"}, full=True)
+    assert parse_with(tmp_path, f).loadouts == {}

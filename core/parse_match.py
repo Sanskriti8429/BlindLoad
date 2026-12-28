@@ -1,8 +1,9 @@
-"""BlindLoad parser: turns GRID match feeds into three simple tables.
+"""BlindLoad parser: turns GRID match feeds into four simple tables.
 
     rounds.csv     one row per team per round (money, loadout, buy type, result)
     kills.csv      one row per kill (weapon, both positions, sides)
     abilities.csv  one row per ability cast (position and aim direction)
+    loadouts.csv   one row per player per round (weapons held when buying ends)
 
 Usage:
     python core/parse_match.py --series 2748743
@@ -29,19 +30,31 @@ PROJECT = Path(__file__).resolve().parent.parent
 ROUND_COLS = [
     "series_id", "session", "game_id", "map", "round", "team_id", "team", "side",
     "started_at", "money_start", "loadout_start", "money_after_buy", "loadout_value",
-    "buy_type", "won", "win_type",
+    "buy_type", "won", "win_type", "patch",
 ]
 KILL_COLS = [
     "series_id", "session", "game_id", "map", "round", "occurred_at", "seconds_into_round",
     "weapon", "weapon_from",
     "killer_id", "killer", "killer_team_id", "killer_side", "killer_x", "killer_y", "killer_loadout",
     "victim_id", "victim", "victim_team_id", "victim_side", "victim_x", "victim_y",
+    "killer_agent", "victim_agent", "patch",
 ]
 ABILITY_COLS = [
     "series_id", "session", "game_id", "map", "round", "occurred_at", "seconds_into_round",
     "player_id", "player", "team_id", "side", "ability", "x", "y", "z",
-    "aim_x", "aim_y", "aim_z", "position_from", "quality",
+    "aim_x", "aim_y", "aim_z", "position_from", "quality", "agent", "patch",
 ]
+LOADOUT_COLS = [
+    "series_id", "session", "game_id", "map", "round", "player_id", "player",
+    "team_id", "side", "agent", "weapons", "loadout_value", "patch",
+]
+# Every gun. Anything else a player carries is counted and listed at the end of
+# a run, so a new or renamed gun cannot go missing without us noticing.
+WEAPONS = {
+    "classic", "shorty", "frenzy", "ghost", "bandit", "sheriff", "stinger", "spectre",
+    "bucky", "judge", "bulldog", "guardian", "phantom", "vandal", "marshal", "outlaw",
+    "operator", "ares", "odin",
+}
 
 
 def buy_type(round_no, loadout):
@@ -90,10 +103,35 @@ def load_supplement(path):
     return casts
 
 
+class Metadata:
+    """Agents and patches from the dataset's meta/ folder. Works without it."""
+
+    def __init__(self, root=None):
+        self.agents, self.patches = {}, {}
+        self.found = False
+        folder = Path(root) / "meta" if root else None
+        if folder and (folder / "rosters.csv").exists() and (folder / "games.csv").exists():
+            self.found = True
+            for r in self._valorant_rows(folder / "rosters.csv"):
+                self.agents[(r["series_id"], r["game_id"], r["player_id"])] = r["character_name"]
+            for r in self._valorant_rows(folder / "games.csv"):
+                self.patches[(r["series_id"], r["game_id"])] = r["patch"]
+
+    @staticmethod
+    def _valorant_rows(path):
+        # The files also cover League of Legends, and ids can repeat between games
+        with open(path, newline="", encoding="utf-8-sig") as f:
+            return [r for r in csv.DictReader(f) if r["title"] == "val"]
+
+
 class SeriesParser:
-    def __init__(self, series_id, casts=None):
+    def __init__(self, series_id, casts=None, meta=None):
         self.series_id = series_id
         self.casts = casts or {}
+        self.meta = meta or Metadata()
+        self.loadouts = {}
+        self.other_items = Counter()
+        self.stashed_weapons = self.no_inventory = 0
         self.session = 0
         self.rounds, self.kills, self.abilities = {}, [], []
         self.rolled_back = 0
@@ -179,6 +217,7 @@ class SeriesParser:
         elif kind == "round-ended-freezetime":
             self.live_since = at
             self.economy(at, state, after_buy=True)
+            self.add_loadouts(state)
         elif kind == "team-won-round" and self.round_no is not None:
             winner = ev["actor"]["id"]
             for key, row in self.rounds.items():
@@ -194,6 +233,33 @@ class SeriesParser:
             self.add_kill(at, ev)
         elif kind == "player-used-ability":
             self.add_ability(at, ev)
+
+    def add_loadouts(self, state):
+        if self.round_no is None:
+            return
+        for game in state.get("games") or []:
+            if game["id"] != self.game_id:
+                continue
+            for team in game.get("teams") or []:
+                for player in team.get("players") or []:
+                    items = dig(player, "inventory", "items")
+                    if items is None:
+                        self.no_inventory += 1
+                    weapons = []
+                    for item in items or []:
+                        name = str(item.get("name") or item.get("id") or "unnamed").lower()
+                        if name in WEAPONS:
+                            weapons.append(name)
+                            self.stashed_weapons += item.get("stashed") is True
+                        else:
+                            self.other_items[name] += 1
+                    key = (self.session, self.game_id, self.round_no, player["id"])
+                    self.loadouts[key] = {
+                        "series_id": self.series_id, "session": self.session, "game_id": self.game_id,
+                        "round": self.round_no, "player_id": player["id"], "player": player.get("name", ""),
+                        "team_id": team["id"], "side": team.get("side", ""),
+                        "weapons": ";".join(sorted(weapons)), "loadout_value": player.get("loadoutValue", ""),
+                    }
 
     def add_kill(self, at, ev):
         row = self.base(at)
@@ -233,6 +299,7 @@ class SeriesParser:
         self.rounds = {k: r for k, r in self.rounds.items() if keep(r)}
         self.kills = [r for r in self.kills if keep(r)]
         self.abilities = [r for r in self.abilities if keep(r)]
+        self.loadouts = {k: r for k, r in self.loadouts.items() if keep(r)}
         self.rolled_back += 1
         if self.game_id == game_id:
             self.game_id = self.round_no = self.live_since = None
@@ -248,7 +315,24 @@ class SeriesParser:
             if not row["weapon"]:
                 src = damage.get((row["game_id"], row["round"], row["killer_id"], row["victim_id"]))
                 row["weapon"], row["weapon_from"] = (src, "last_damage") if src else ("unknown", "")
+            row["killer_agent"] = self.agent(row, "killer_id")
+            row["victim_agent"] = self.agent(row, "victim_id")
+        for row in self.abilities:
+            row["agent"] = self.agent(row, "player_id")
+        for row in self.loadouts.values():
+            row["map"] = self.maps.get(row["game_id"], "")
+            row["agent"] = self.agent(row, "player_id")
+        for rows in self.tables().values():
+            for row in rows:
+                row["patch"] = self.meta.patches.get((self.series_id, row["game_id"]), "")
         return self
+
+    def agent(self, row, id_column):
+        return self.meta.agents.get((self.series_id, row["game_id"], row[id_column]), "")
+
+    def tables(self):
+        return {"rounds": list(self.rounds.values()), "kills": self.kills,
+                "abilities": self.abilities, "loadouts": list(self.loadouts.values())}
 
     def warnings(self):
         """Compare our tables with the final score GRID recorded."""
@@ -267,7 +351,7 @@ class SeriesParser:
                     if ours[team["id"]] != team.get("score", 0):
                         out.append(f"{dig(game, 'map', 'name')}: {self.team_names.get(team['id'])} "
                                    f"won {ours[team['id']]} rounds in our table, GRID says {team.get('score')}")
-        for name, rows in (("rounds", self.rounds.values()), ("kills", self.kills), ("abilities", self.abilities)):
+        for name, rows in self.tables().items():
             n = sum(1 for r in rows if r["round"] is None or not r["game_id"])
             if n:
                 out.append(f"{n} {name} rows have no round or game")
@@ -277,8 +361,9 @@ class SeriesParser:
         return out
 
 
-def parse_series(root, series_id):
-    parser = SeriesParser(series_id, load_supplement(root / "val-ability-supplements" / f"{series_id}.jsonl.zst"))
+def parse_series(root, series_id, meta=None):
+    casts = load_supplement(root / "val-ability-supplements" / f"{series_id}.jsonl.zst")
+    parser = SeriesParser(series_id, casts, meta)
     with open_feed(root / "val" / f"events_{series_id}_grid.jsonl.zst") as f:
         for line in f:
             if line.strip():
@@ -314,8 +399,11 @@ def main():
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    totals, sources, buys = Counter(), Counter(), Counter()
-    tables = (("rounds", ROUND_COLS), ("kills", KILL_COLS), ("abilities", ABILITY_COLS))
+    totals, sources, buys, other_items, blanks = Counter(), Counter(), Counter(), Counter(), Counter()
+    meta = Metadata(root)
+    if not meta.found:
+        print("CHECK: meta/ files not found, so agents and patches will be blank")
+    tables = (("rounds", ROUND_COLS), ("kills", KILL_COLS), ("abilities", ABILITY_COLS), ("loadouts", LOADOUT_COLS))
     files = {name: open(out / f"{name}.csv", "w", newline="", encoding="utf-8") for name, _ in tables}
     try:
         writers = {name: csv.DictWriter(files[name], cols) for name, cols in tables}
@@ -325,14 +413,23 @@ def main():
             if not (root / "val" / f"events_{sid}_grid.jsonl.zst").exists():
                 print(f"{sid}: no such match file, skipped")
                 continue
-            p = parse_series(root, sid)
-            for name, rows in (("rounds", p.rounds.values()), ("kills", p.kills), ("abilities", p.abilities)):
-                rows = list(rows)
+            p = parse_series(root, sid, meta)
+            for name, rows in p.tables().items():
                 writers[name].writerows(rows)
                 totals[name] += len(rows)
+                for row in rows:
+                    blanks[f"{name} rows without a patch"] += not row["patch"]
+                    for col in ("agent", "killer_agent", "victim_agent"):
+                        if col in row:
+                            blanks[f"{name} rows without {col}"] += not row[col]
+            blanks["loadouts rows without a gun"] += sum(not r["weapons"] for r in p.loadouts.values())
+            blanks["player snapshots without an inventory"] += p.no_inventory
+            blanks["guns marked as stashed"] += p.stashed_weapons
+            other_items.update(p.other_items)
             sources.update(r["weapon_from"] or "unknown" for r in p.kills)
             buys.update(r["buy_type"] or "missing" for r in p.rounds.values())
-            print(f"{sid}: {len(p.rounds)} team-rounds, {len(p.kills)} kills, {len(p.abilities)} abilities"
+            print(f"{sid}: {len(p.rounds)} team-rounds, {len(p.kills)} kills, {len(p.abilities)} abilities, "
+                  f"{len(p.loadouts)} loadouts"
                   + (f", {p.rolled_back} abandoned map(s) removed" if p.rolled_back else ""))
             problems = p.warnings()
             for w in problems:
@@ -347,6 +444,10 @@ def main():
     print("Rows:", dict(totals))
     print("Weapon found from:", dict(sources))
     print("Buy types:", dict(buys))
+    print("Items that are not guns:", dict(other_items.most_common(30)) or "none")
+    for label, n in blanks.items():
+        if n and (meta.found or not label.endswith(("patch", "agent"))):
+            print(f"CHECK: {n} {label}")
 
 
 if __name__ == "__main__":
