@@ -91,13 +91,15 @@ class Store:
             self.team_names[r["team_id"]] = r["team"]
             self.rounds[self.key(r)] = {
                 "map": r["map"], "team": r["team_id"], "side": side_of(r["side"]), "buy": r["buy_type"],
-                "patch": r["patch"], "agents": set(), "players": set(), "pairs": set()}
+                "patch": r["patch"], "won": r["won"] == "1", "agents": set(), "players": set(),
+                "pairs": set(), "guns": {}}
         for r in tables["loadouts"]:
             info = self.rounds.get(self.key(r))
             if info:
                 info["agents"].add(r["agent"])
                 info["players"].add(r["player"])
                 info["pairs"].add((r["player"], r["agent"]))
+                info["guns"][r["player_id"]] = (r["player"], r["agent"], r["weapons"].split(";"))
 
         self.casts, lengths = [], []
         for r in tables["abilities"]:
@@ -110,10 +112,11 @@ class Store:
                 lengths.append(math.sqrt(ax * ax + ay * ay + az * az))
             self.casts.append({
                 "round": self.key(r), "info": info, "x": x, "y": y, "aim": (ax, ay),
-                "player": r["player"], "agent": r["agent"], "ability": r["ability"],
+                "player": r["player"], "player_id": r["player_id"], "agent": r["agent"], "ability": r["ability"],
                 "category": category(r["ability"]), "seconds": seconds, "time": time_of(seconds)})
             self.floor[r["map"]].add((int(x // 100), int(y // 100)))
-        for r in tables["kills"]:
+        self.kills = [r for r in tables["kills"] if r["round"]]
+        for r in self.kills:
             for who in ("killer", "victim"):
                 x, y = number(r[f"{who}_x"]), number(r[f"{who}_y"])
                 if x is not None and y is not None:

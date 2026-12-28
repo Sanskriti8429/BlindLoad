@@ -9,7 +9,8 @@
 </head>
 <body>
 <header>
-  <p class="brand">BlindLoad</p>
+  <div class="top"><p class="brand">BlindLoad</p>
+    <nav><a href="/" aria-current="page">Utility</a><a href="/operator">Operator</a></nav></div>
   <h1 class="ask">
     <span>Where does</span> <select id="team" aria-label="Team"></select>
     <span>use</span> <select id="category" aria-label="Type of utility"></select>
@@ -53,6 +54,7 @@
   <p>Run this in the project folder, then restart the app:</p>
   <pre>python core\parse_match.py --find "VCT Americas - Kickoff 2025" --limit 22</pre>
 </section>
+<script src="/common.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

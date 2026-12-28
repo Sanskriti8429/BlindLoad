@@ -15,10 +15,12 @@ from urllib.parse import parse_qsl, urlsplit
 
 PROJECT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT))
+from app.operator_profile import profile  # noqa: E402
 from app.utility import MissingData, Store  # noqa: E402
 
 PAGES = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
-         "/app.js": ("app.js", "text/javascript")}
+         "/app.js": ("app.js", "text/javascript"), "/common.js": ("common.js", "text/javascript"),
+         "/operator": ("operator.html", "text/html"), "/operator.js": ("operator.js", "text/javascript")}
 
 
 def make_handler(store, problem=""):
@@ -31,12 +33,13 @@ def make_handler(store, problem=""):
             if url.path in PAGES:
                 name, kind = PAGES[url.path]
                 return self.reply(200, (PROJECT / "web" / name).read_bytes(), kind)
-            if url.path in ("/api/options", "/api/utility"):
+            if url.path in ("/api/options", "/api/utility", "/api/operator"):
                 if store is None:
                     return self.send(503, {"problem": problem})
                 if url.path == "/api/options":
                     return self.send(200, store.options())
-                return self.send(200, store.query(dict(parse_qsl(url.query))))
+                filters = dict(parse_qsl(url.query))
+                return self.send(200, profile(store, filters) if url.path == "/api/operator" else store.query(filters))
             self.reply(404, b"Not found", "text/plain")
 
         def send(self, code, data):
