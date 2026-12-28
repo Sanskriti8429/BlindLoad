@@ -28,7 +28,8 @@ PROJECT = Path(__file__).resolve().parent.parent
 
 ROUND_COLS = [
     "series_id", "session", "game_id", "map", "round", "team_id", "team", "side",
-    "money_start", "money_after_buy", "loadout_value", "buy_type", "won", "win_type",
+    "started_at", "money_start", "loadout_start", "money_after_buy", "loadout_value",
+    "buy_type", "won", "win_type",
 ]
 KILL_COLS = [
     "series_id", "session", "game_id", "map", "round", "occurred_at", "seconds_into_round",
@@ -140,7 +141,7 @@ class SeriesParser:
             if dig(game, "map", "name"):
                 self.maps[game["id"]] = game["map"]["name"]
 
-    def economy(self, state, after_buy):
+    def economy(self, at, state, after_buy):
         if self.round_no is None:
             return
         for game in state.get("games") or []:
@@ -153,7 +154,9 @@ class SeriesParser:
                     row["money_after_buy"] = team.get("money", "")
                     row["loadout_value"] = team.get("loadoutValue", "")
                 else:
+                    row["started_at"] = at
                     row["money_start"] = team.get("money", "")
+                    row["loadout_start"] = team.get("loadoutValue", "")  # kept from last round
 
     # ---- events
     def handle(self, env, ev):
@@ -172,10 +175,10 @@ class SeriesParser:
             self.final[self.session] = state
 
         if kind == "round-started-freezetime":
-            self.economy(state, after_buy=False)
+            self.economy(at, state, after_buy=False)
         elif kind == "round-ended-freezetime":
             self.live_since = at
-            self.economy(state, after_buy=True)
+            self.economy(at, state, after_buy=True)
         elif kind == "team-won-round" and self.round_no is not None:
             winner = ev["actor"]["id"]
             for key, row in self.rounds.items():

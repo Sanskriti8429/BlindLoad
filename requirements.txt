@@ -3,3 +3,6 @@ zstandard>=0.22
 
 # Runs the tests
 pytest>=8.0
+
+# Buy Radar prediction model
+numpy>=2.0

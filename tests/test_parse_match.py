@@ -73,6 +73,7 @@ def test_rounds_kills_and_abilities(tmp_path):
         "position": {"x": 7.0, "y": 8.0, "z": 9.0}, "view": {"x": 1.0, "y": 0.0, "z": 0.0}}}])
     a1, a2 = [r for r in p.rounds.values() if r["team"] == "Alpha"]
     assert (a1["buy_type"], a1["won"], a1["money_start"], a1["money_after_buy"]) == ("pistol", 1, 4000, 100)
+    assert (a1["loadout_start"], a1["loadout_value"]) == (1000, 3000) and a1["started_at"]
     assert (a2["round"], a2["buy_type"], a2["map"], a2["loadout_value"]) == (2, "full", "haven", 21000)
     assert [(k["weapon"], k["weapon_from"], k["round"]) for k in p.kills] == [("vandal", "kill", 1), ("grenade", "last_damage", 2)]
     assert (p.kills[0]["killer_x"], p.kills[0]["victim_x"], p.kills[0]["seconds_into_round"]) == (10.0, 20.0, 3.0)
