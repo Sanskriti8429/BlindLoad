@@ -215,6 +215,7 @@ class Store:
             "teams": [{"id": t, "name": label(t), "rounds": n} for t, n in
                       sorted(teams.items(), key=lambda kv: label(kv[0]).lower())],
             "maps": {t: [m for (tt, m), _ in rounds.most_common() if tt == t] for t in teams},
+            "map_rounds": {t: {m: n for (tt, m), n in rounds.items() if tt == t} for t in teams},
             "all_maps": [m for m, _ in Counter(i["map"] for i in self.rounds.values()).most_common()],
             "categories": list(CATEGORIES) + ["Movement, healing and other"],
             "matches": len({k[0] for k in self.rounds}),

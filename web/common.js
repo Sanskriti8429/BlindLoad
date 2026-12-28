@@ -6,6 +6,10 @@ const BUYS = [["", "Any"], ["pistol", "Pistol"], ["eco", "Eco"], ["light", "Ligh
 const WINDOWS = [["setup", "Buy phase", 0, 1], ["early", "0 to 20 s", 1, 5], ["mid", "20 to 40 s", 5, 9], ["late", "After 40 s", 9, 21]];
 const SKY = "99,197,242", AMBER = "#ffbe55", CORAL = "#ff7a6b", ROUND = 100;
 const title = t => t.replace(/[-_]/g, " ").replace(/^./, c => c.toUpperCase());
+const about = (n, of) => { // a share in everyday words
+  const t = Math.round(10 * n / of);
+  return n === of ? "every round" : t >= 10 ? "almost every round" : t === 0 ? "almost never" : t === 5 ? "about half of rounds" : `about ${t} in 10 rounds`;
+};
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : word.endsWith("ch") ? "es" : "s"}`;
 const percent = (n, of) => of ? Math.round(100 * n / of) : 0;
 const lit = el => el.classList.toggle("on", !!el.closest(".narrow") && el.value !== "");
@@ -46,6 +50,7 @@ function listSpots(spots, text, redraw) {
     shareLine(box, s.rounds, s.of);
     make(box, "p", "", text(s));
     make(box, "p", "", `By ${s.players.join(" and ")}.`);
+    if (s.ability && meaning(s.ability)) make(box, "p", "def", meaning(s.ability));
     const pick = () => {
       picked = picked === i ? -1 : i;
       world?.focus(picked);
@@ -244,6 +249,19 @@ function startMap(draw, hover) {
   if (!world) new ResizeObserver(draw).observe($("canvas"));
 }
 
+// ---- the same team, map and side follow you from screen to screen, and the address can be shared
+const given = new URLSearchParams(location.search);
+function remember(ids) {
+  const all = new URLSearchParams(), shared = new URLSearchParams();
+  for (const id of ids) if ($(id).value) all.set(id, $(id).value);
+  for (const id of ["team", "map", "side"]) {
+    const v = ids.includes(id) ? $(id).value : given.get(id);
+    if (v) shared.set(id, v);
+  }
+  history.replaceState(null, "", "?" + all);
+  document.querySelectorAll("nav a").forEach(a => { a.href = a.pathname + "?" + shared; });
+}
+
 async function getOptions() { // null, with instructions on screen, when there is no data
   const res = await fetch("/api/options"), options = await res.json();
   if (res.ok) return options;
@@ -252,4 +270,132 @@ async function getOptions() { // null, with instructions on screen, when there i
   $("main").hidden = true;
   document.querySelector(".ask").hidden = document.querySelector(".narrow").hidden = true;
   return null;
+}
+
+// ---- help for people who are new to VALORANT
+const WORDS = {
+  "operator": "A powerful sniper rifle that kills with one body shot. It is slow and costs 4,700 credits, so holding one is a big choice.",
+  "full buy": "Everyone can afford a rifle, shields and abilities: the strongest a team can be.",
+  "half buy": "The team buys some gear but can't afford everything.",
+  "save": "The team spends little this round so it can afford a full buy later.",
+  "pistol round": "The first round of each half. Everyone starts with 800 credits, so almost everyone uses pistols.",
+  "buy phase": "The time before a round starts, when players buy gear and set up behind barriers.",
+  "credits": "In-game money, earned from kills and rounds and spent on guns, shields and abilities.",
+  "utility": "Abilities used to block vision, find enemies, or slow and trap them.",
+  "first kill": "The first kill of a round leaves the other team a player short, so it often decides the round.",
+};
+const ABILITIES = {
+  trapwire: "A hidden wire that catches and reveals anyone who walks through.", cybercage: "A cage that blocks vision and can be set off from far away.",
+  spycam: "A hidden camera that can mark enemies.", alarmbot: "A hidden robot that chases enemies and makes them easier to damage.", turret: "A gun that spots and shoots enemies by itself.",
+  nanoswarm: "A hidden grenade that burns an area when set off.", lockdown: "A device that stops everyone in a large area from fighting back.", trademark: "A trap that slows enemies who come near.",
+  rendezvous: "Two anchors the player can teleport between.", shear: "A hidden trap that raises a wall behind enemies.", razorvine: "Hidden vines that slow and hurt anyone moving through.",
+  gravnet: "A net that forces enemies to crouch and slow down.", sonicsensor: "A sensor that stuns enemies who make noise.", barriermesh: "Walls that block movement.",
+  barrierorb: "A solid wall that blocks a path.", sloworb: "Ice that slows anyone crossing it.", reconbolt: "An arrow that reveals enemies nearby.", owldrone: "A flying drone used to look ahead safely.",
+  haunt: "An eye that reveals enemies it can see.", prowler: "A creature that hunts and blinds enemies.", zeropoint: "A knife that shows which enemies are close and turns off their abilities.",
+  darkcover: "A smoke that blocks vision for about 15 seconds.", skysmoke: "Smokes dropped from above to block vision.", nebula: "A star turned into a smoke that blocks vision.",
+  poisoncloud: "A reusable gas cloud that blocks vision.", toxicscreen: "A long wall of gas that blocks vision.", cove: "A ball of water that blocks vision.", hightide: "A wall of water that blocks vision.",
+  cloudburst: "A short smoke, often used to escape.", ruse: "Smokes placed from a map to block vision.", curveball: "A flash that bends around corners to blind enemies.",
+  flashpoint: "A flash fired through a wall.", leer: "An eye that blurs the vision of enemies who see it.", blindside: "A flash that bounces off a wall.", paranoia: "A shadow that blinds everyone it passes through.",
+  flashdrive: "A flash grenade.", guidinglight: "A bird that can be set off to blind enemies.", dizzy: "A creature that blinds enemies it sees.", arcrose: "A hidden flower that blinds enemies.",
+  snakebite: "Acid that burns an area.", hothands: "A fireball that burns an area.", incendiary: "A grenade that burns an area.", paintshells: "A grenade that splits into smaller ones.",
+  shockbolt: "An explosive arrow.", aftershock: "A blast that goes off through a wall.", faultline: "A quake that stuns enemies.", gravitywell: "A pull that drags enemies in.", novapulse: "A blast that stuns enemies.",
+};
+const meaning = ability => ABILITIES[ability.toLowerCase().replace(/[^a-z0-9]/g, "")];
+const plainWords = Object.keys(WORDS).sort((a, b) => b.length - a.length).join("|");
+
+// Underlines the first use of each game word, with its meaning on hover, focus or tap
+function explain(...roots) {
+  const done = new Set(), find = new RegExp(`\\b(${plainWords})\\b`, "i");
+  for (const root of roots) {
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), texts = [];
+    while (walk.nextNode()) texts.push(walk.currentNode);
+    for (let node of texts) {
+      if (node.parentElement.closest(".word, .share, .chance")) continue;
+      const hit = find.exec(node.data);
+      if (!hit || done.has(hit[1].toLowerCase())) continue;
+      done.add(hit[1].toLowerCase());
+      const rest = node.splitText(hit.index);
+      rest.splitText(hit[1].length);
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "word";
+      b.textContent = hit[1];
+      rest.replaceWith(b);
+      const open = () => {
+        const tip = $("word-tip"), r = b.getBoundingClientRect();
+        tip.textContent = WORDS[hit[1].toLowerCase()];
+        tip.hidden = false;
+        tip.style.left = Math.max(10, Math.min(r.left, innerWidth - tip.offsetWidth - 10)) + "px";
+        tip.style.top = (r.top > tip.offsetHeight + 16 ? r.top - tip.offsetHeight - 8 : r.bottom + 8) + "px";
+      };
+      b.onpointerenter = b.onfocus = open;
+      b.onclick = e => { e.stopPropagation(); open(); };
+      b.onkeydown = e => e.stopPropagation();
+      b.onpointerleave = b.onblur = () => { $("word-tip").hidden = true; };
+    }
+  }
+}
+
+const GUIDES = {
+  "/": ["Your scouting brief", ["Pick the team you're about to play, and a map.",
+    "Each point on the right is a habit: something they do again and again. The big number is how often.",
+    "Compare it with other teams. A big gap means the habit is special to them.",
+    "Click a point to fly to it on the map, or open the full details."]],
+  "/utility": ["Where they use their abilities", ["Fill in the question at the top: which team, what type of ability, which map and side.",
+    "Each pin is one use of an ability, placed where the player stood. The beam shows where they were aiming.",
+    "Amber circles are places they keep going back to. Those are the ones to plan for.",
+    "Press Play round to watch a typical round, or click the time bar to see one part of it."]],
+  "/operator": ["How they play the sniper rifle", ["Start with the big number: how often they have the gun, and who holds it.",
+    "Blue lines are kills, from the shooter to the victim. Red crosses are where the holder died.",
+    "\"Plays forward\" means they push towards you instead of waiting near the site.",
+    "Amber circles are places the holder keeps turning up. Check these first."]],
+  "/radar": ["What will they buy next?", ["Teams can't afford the best guns every round. Knowing what they'll buy tells you how to play against it.",
+    "The three bars are the chances of a save, a half buy and a full buy.",
+    "Make your own guess, then press Reveal to see what really happened.",
+    "The map shows what the team did in earlier matches with that kind of buy."]],
+};
+function showGuide() {
+  const [heading, steps] = GUIDES[location.pathname], box = $("guide");
+  box.replaceChildren();
+  make(box, "h2", "", heading);
+  const list = make(box, "ol");
+  for (const s of steps) make(list, "li", "", s);
+  make(box, "h3", "", "New to VALORANT?");
+  make(box, "p", "", "Two teams of five play rounds. Attackers try to plant a bomb called the spike at a site. Defenders try to stop them. Teams swap sides after 12 rounds, and the first to 13 wins the map.");
+  make(box, "p", "", "Dotted words explain themselves when you point at them.");
+  closer(box, "Got it");
+  box.showModal();
+}
+function showAbout() {
+  const box = $("about");
+  box.replaceChildren();
+  make(box, "h2", "", "About BlindLoad");
+  make(box, "p", "", "BlindLoad turns professional VALORANT and Game Changers matches into habits a coach can plan for. It is made for match preparation, not for betting.");
+  make(box, "p", "", "Match data is provided by GRID through the Cloud9 x JetBrains Sky's The Limit hackathon. Maps are drawn only from player positions in that data, so walls and heights are approximate.");
+  make(box, "p", "note", "BlindLoad isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games and all associated properties are trademarks or registered trademarks of Riot Games, Inc.");
+  closer(box, "Close");
+  box.showModal();
+}
+function closer(box, text) {
+  const b = make(box, "button", "go", text);
+  b.type = "button";
+  b.onclick = () => box.close();
+}
+{ // both windows and the word tip are the same on every screen
+  for (const id of ["guide", "about"]) {
+    const box = make(document.body, "dialog");
+    box.id = id;
+    box.onclick = e => { if (e.target === box) box.close(); };
+  }
+  make(document.body, "div").id = "word-tip";
+  $("word-tip").hidden = true;
+  $("guide-open").onclick = showGuide;
+  $("about-open").onclick = showAbout;
+}
+function welcome() { // the guide opens by itself once, on the first visit
+  try {
+    if (localStorage.getItem("blindload-seen")) return;
+    localStorage.setItem("blindload-seen", "1");
+  } catch { return; }
+  showGuide();
 }

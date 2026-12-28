@@ -2,12 +2,14 @@
 
     python app/server.py
 
-Then open http://127.0.0.1:8000 in a browser. It only answers this computer,
+It opens http://127.0.0.1:8000 in your browser. It only answers this computer,
 because the match data may not be shared.
 """
 import argparse
 import json
 import sys
+import threading
+import webbrowser
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -15,11 +17,13 @@ from urllib.parse import parse_qsl, urlsplit
 
 PROJECT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT))
+from app.brief import brief  # noqa: E402
 from app.operator_profile import profile  # noqa: E402
 from app.radar import Radar  # noqa: E402
 from app.utility import MissingData, Store  # noqa: E402
 
-PAGES = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
+PAGES = {"/": ("index.html", "text/html"), "/home.js": ("home.js", "text/javascript"),
+         "/utility": ("utility.html", "text/html"), "/style.css": ("style.css", "text/css"),
          "/app.js": ("app.js", "text/javascript"), "/common.js": ("common.js", "text/javascript"),
          "/operator": ("operator.html", "text/html"), "/operator.js": ("operator.js", "text/javascript"),
          "/radar": ("radar.html", "text/html"), "/radar.js": ("radar.js", "text/javascript"),
@@ -41,12 +45,16 @@ def make_handler(store, problem=""):
             if url.path in PAGES:
                 name, kind = PAGES[url.path]
                 return self.reply(200, (PROJECT / "web" / name).read_bytes(), kind)
-            if url.path in ("/api/options", "/api/utility", "/api/operator", "/api/radar", "/api/radar/games", "/api/radar/expect"):
+            if url.path in ("/api/options", "/api/utility", "/api/operator", "/api/radar", "/api/radar/games", "/api/radar/expect",
+                            "/api/brief"):
                 if store is None:
                     return self.send(503, {"problem": problem})
                 if url.path == "/api/options":
                     return self.send(200, store.options())
                 filters = dict(parse_qsl(url.query))
+                if url.path == "/api/brief":
+                    answer = brief(store, radar.examples, filters)
+                    return self.send(200 if answer else 404, answer)
                 if url.path.startswith("/api/radar"):
                     answer = (radar.games() if url.path.endswith("games") else
                               radar.expect(filters) if url.path.endswith("expect") else radar.forecast(filters))
@@ -77,6 +85,7 @@ def main():
     ap = argparse.ArgumentParser(description="BlindLoad local app")
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--data", default=str(PROJECT / "data" / "processed"))
+    ap.add_argument("--no-open", action="store_true", help="do not open the browser")
     args = ap.parse_args()
     store, problem = None, ""
     try:
@@ -97,7 +106,10 @@ def main():
         server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(store, problem))
     except OSError:
         raise SystemExit(f"Port {args.port} is busy. Try: python app/server.py --port {args.port + 1}")
-    print(f"\nBlindLoad is running. Open http://127.0.0.1:{args.port}\nPress Ctrl+C to stop.")
+    address = f"http://127.0.0.1:{args.port}"
+    print(f"\nBlindLoad is running at {address}\nPress Ctrl+C to stop.")
+    if not args.no_open:
+        threading.Timer(0.5, webbrowser.open, [address]).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

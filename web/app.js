@@ -34,6 +34,7 @@ async function load() {
   stopPlaying();
   $("tip").hidden = true;
   tell();
+  remember([...TOP, ...MORE]);
   world?.ground(data.floor);
   show();
 }
@@ -52,6 +53,8 @@ function tell() {
     : data.played
       ? `The parsed matches have ${plural(data.played, "round")} like this, but nobody used this type of utility in them. Try another type above.`
       : "The parsed matches have no rounds like this. Try another map, side or filter.";
+  const best = data.spots[0];
+  $("short").textContent = best ? `In short: look at spot 1. They use ${title(best.ability)} there in ${about(best.rounds, best.of)}.` : "";
   $("warning").hidden = !(data.few && data.rounds);
   $("warning").textContent = `Only ${plural(data.rounds, "round")}. Treat this as a hint, not a habit.`;
   legend();
@@ -59,6 +62,7 @@ function tell() {
   listSpots(data.spots, s => `Mostly ${title(s.ability)} (${title(s.agent || "unknown agent")}), ${whenText(s.when)}.`, draw);
   if (!data.spots.length && data.rounds)
     make(make($("spots"), "li"), "p", "none", "No spot was used in 3 or more rounds. Try a wider filter.");
+  explain($("short"), $("basis"), $("spots"));
 }
 function legend() {
   $("legend").textContent = plural(data.casts.length, "cast") +
@@ -139,11 +143,11 @@ async function start() {
   options = await getOptions();
   if (!options) return;
   const busiest = options.teams.reduce((a, b) => b.rounds > a.rounds ? b : a);
-  fill("team", [["", "any team"], ...options.teams.map(t => [t.id, t.name])], busiest.id);
-  fill("category", [...options.categories.map(c => [c, c.toLowerCase()]), ["", "any ability"]]);
-  fillMaps();
-  fill("side", SIDES);
-  fill("buy", BUYS);
+  fill("team", [["", "any team"], ...options.teams.map(t => [t.id, t.name])], given.get("team") ?? busiest.id);
+  fill("category", [...options.categories.map(c => [c, c.toLowerCase()]), ["", "any ability"]], given.get("category"));
+  fillMaps(given.get("map"));
+  fill("side", SIDES, given.get("side"));
+  fill("buy", BUYS, given.get("buy"));
   for (const id of ["agent", "player", "ability", "patch"]) fill(id, [["", "Any"]]);
   $("team").onchange = () => { fillMaps($("map").value); for (const id of ["agent", "player", "ability"]) $(id).value = ""; load(); };
   $("category").onchange = () => { for (const id of ["agent", "ability"]) $(id).value = ""; load(); };

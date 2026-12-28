@@ -16,6 +16,7 @@ async function loadMatch(round) {
   if (mine !== asked) return;
   if (!res.ok) { $("call").textContent = "This match can't be forecast yet. Choose another one."; return; }
   match = await res.json();
+  remember(["team"]);
   shown = new Set();
   const first = match.rounds.findIndex(r => r.forecast);
   const wanted = match.rounds.findIndex(r => r.round === round);
@@ -33,6 +34,7 @@ async function go(i) {
   world?.ground(expected.floor);
   tell();
   listSpots(expected.spots, s => `Mostly ${title(s.ability)} (${title(s.agent)}), ${whenText(s.when)}.`, draw);
+  explain($("spots"));
   world?.show({ spots: expected.spots, radius: expected.spot_radius, amount: () => 1,
     points: expected.casts.map(c => ({ x: c[0], y: c[1], ax: c[2], ay: c[3], seconds: c[8] })) });
   draw();
@@ -48,7 +50,7 @@ function tell() {
     if (!$("chances").children.length) for (const k of ["save", "half", "full"]) {
       const c = make($("chances"), "div", "chance");
       c.dataset.buy = k;
-      make(c, "i"); make(c, "b"); make(c, "span", "", NAMES[k]);
+      make(c, "i"); make(c, "b"); make(c, "span", "", NAMES[k]); make(c, "small", "", { save: "little gear", half: "some gear", full: "best gear" }[k]);
     }
     for (const c of $("chances").children) {
       const p = f.chances[c.dataset.buy];
@@ -85,6 +87,7 @@ function tell() {
   $("how").textContent = (tried.length ? `${good.length} of ${tried.length} called right so far on this map. ` : "") +
     `The forecast learned only from the ${match.learned_from} matches played before this one.`;
   $("next").textContent = !open && f ? "Reveal" : at < match.rounds.length - 1 ? "Next round" : "Start again";
+  explain($("state"), $("facts"), $("result"));
   strip();
 }
 
@@ -135,7 +138,9 @@ async function start() {
     return;
   }
   fill("game", games.map(g => [g.id, `${g.teams.map(t => t.name).join(" vs ")}, ${title(g.map)}`]));
-  fillTeams();
+  const mine = games.find(g => g.teams.some(t => t.id === given.get("team")));
+  if (mine) $("game").value = mine.id;
+  fillTeams(given.get("team"));
   fill("view", [["full", "exact credits"], ["match", "only what a viewer can see"]]);
   startMap(draw, hover);
   $("game").onchange = () => { fillTeams($("team").value); expected = null; loadMatch(); };

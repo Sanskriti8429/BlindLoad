@@ -374,7 +374,7 @@ function createWorld(stage) {
   function homeView(flat) {
     const free = Math.max(0.3, (wide - panel) / Math.max(1, tall - topBar - bottomBar)), half = Math.tan(camera.fov * Math.PI / 360) * (tall - topBar - bottomBar) / tall;
     const turned = Math.abs(Math.sin(spin)) > 0.7, w = turned ? box.d : box.w, d = turned ? box.w : box.d;
-    const lean = flat ? 0.0001 : 0.72, distance = 1.0 * Math.max((flat ? d : d * 0.86) / 2 / half, w / 2 / half / free) + (flat ? 0 : 6);
+    const lean = flat ? 0.0001 : 0.72, distance = 1.06 * Math.max((flat ? d : d * 0.86) / 2 / half, w / 2 / half / free) + (flat ? 0 : 6);
     return { target: new T.Vector3(box.cx, 0, box.cz), radius: distance, polar: lean, angle: spin };
   }
   function fly(to, time = 900, arrive = false) {

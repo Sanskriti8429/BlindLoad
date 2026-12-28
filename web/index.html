@@ -3,49 +3,38 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BlindLoad utility map</title>
-<link rel="icon" href="data:,">
+<title>BlindLoad scouting brief</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Cpath d='M2 5h9l4 4H6v10h9l-4 4H2Z' fill='%238aa'/%3E%3Cpath d='M13 14 26 6v16Z' fill='%2354cdf7'/%3E%3C/svg%3E">
+<meta name="description" content="BlindLoad turns VALORANT match data into scouting a coach can use before the next match.">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header>
   <div class="top"><p class="brand"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M2 5h9l4 4H6v10h9l-4 4H2Z" fill="currentColor"/><path d="M13 14 26 6v16Z" fill="#54cdf7"/></svg>BlindLoad</p>
-    <nav><a href="/radar">Buy Radar</a><a href="/" aria-current="page">Utility</a><a href="/operator">Operator</a></nav>
-    <p id="source">Match data: GRID</p></div>
+    <nav><a href="/" aria-current="page">Brief</a><a href="/utility">Utility</a><a href="/operator">Operator</a><a href="/radar">Buy Radar</a></nav>
+    <div id="help"><button id="guide-open" type="button">How to read this</button><button id="about-open" type="button">About</button></div></div>
   <h1 class="ask">
-    <span>Where does</span> <select id="team" aria-label="Team"></select>
-    <span>use</span> <select id="category" aria-label="Type of utility"></select>
+    <span>What should we know about</span> <select id="team" aria-label="Team"></select>
     <span>on</span> <select id="map" aria-label="Map"></select>
-    <span>when</span> <select id="side" aria-label="Side"></select>
   </h1>
-  <div class="narrow">
-    <label>Agent <select id="agent"></select></label>
-    <label>Player <select id="player"></select></label>
-    <label>Ability <select id="ability"></select></label>
-    <label>Buy <select id="buy"></select></label>
-    <label>Patch <select id="patch"></select></label>
-    <button id="clear" type="button">Clear these filters</button>
-  </div>
 </header>
 <main id="main">
   <section class="board" aria-label="Map">
     <div class="stage">
-      <div class="tools"><div class="switch" role="group" aria-label="Map style"><button id="dots" type="button" aria-pressed="true">Every cast</button><button id="heat" type="button" aria-pressed="false">Heatmap</button></div><button id="rotate" type="button">Rotate</button><button id="top" type="button">Top view</button><button id="home" type="button">3D view</button></div>
+      <div class="tools"><button id="rotate" type="button">Rotate</button><button id="top" type="button">Top view</button><button id="home" type="button">3D view</button></div>
       <canvas id="canvas" role="img" aria-label="Map of the positions listed beside it"></canvas>
       <div id="tip" hidden></div>
     </div>
     <p id="legend"></p>
-    <div class="when">
-      <button id="play" type="button">Play round</button>
-      <div id="bars" role="group" aria-label="Time in the round"><div id="head-line" hidden></div></div>
+    <div class="when single">
+      <div id="maps" role="group" aria-label="Maps this team has played"></div>
     </div>
   </section>
   <section class="findings" aria-live="polite">
-    <h2>Repeated spots</h2>
+    <h2 id="head"></h2>
     <p id="basis"></p>
-    <p id="warning" hidden></p>
     <ol id="spots"></ol>
-    <p class="note">Marks show where the player stood when using the ability, not where it landed. A spot is a circle 5 metres in radius, and each round counts once.</p>
+    <p class="note">Each percentage is a share of this team's rounds. The thin line shows how often other teams do the same.</p>
   </section>
 </main>
 <section id="empty" hidden>
@@ -57,6 +46,6 @@
 <script src="/vendor/three.js"></script>
 <script src="/common.js"></script>
 <script src="/scene.js"></script>
-<script src="/app.js"></script>
+<script src="/home.js"></script>
 </body>
 </html>

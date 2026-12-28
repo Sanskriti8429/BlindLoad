@@ -28,6 +28,8 @@ async function load() {
   stopPlaying();
   $("tip").hidden = true;
   tell();
+  explain($("short"), $("facts"), $("spots"));
+  remember(FILTERS);
   world?.ground(data.floor);
   world?.show({ spots: data.spots, radius: data.spot_radius, amount: shown,
     points: data.marks });
@@ -61,6 +63,8 @@ function tell() {
   $("warning").textContent = `Only ${plural(d.rounds, "round")}. Treat this as a hint, not a habit.`;
   $("head").textContent = !d.rounds ? "The parsed matches have no rounds like this. Try another map, side or filter."
     : d.held ? `How often they hold the ${gun}` : `Nobody held the ${gun} in these ${plural(d.rounds, "round")}`;
+  const lead = d.players[0];
+  $("short").textContent = d.held ? `In short: they have it in ${about(d.held, d.rounds)}, and ${lead.player} is the one to watch.` : "";
   if (!d.held) return;
 
   const often = make($("facts"), "div", "fact");
@@ -133,11 +137,11 @@ async function start() {
   options = await getOptions();
   if (!options) return;
   const busiest = options.teams.reduce((a, b) => b.rounds > a.rounds ? b : a);
-  fill("team", [["", "any team"], ...options.teams.map(t => [t.id, t.name])], busiest.id);
-  fill("weapon", ["operator", "odin", "marshal", "outlaw"].map(w => [w, title(w)]));
-  fillMaps();
-  fill("side", SIDES);
-  fill("buy", BUYS);
+  fill("team", [["", "any team"], ...options.teams.map(t => [t.id, t.name])], given.get("team") ?? busiest.id);
+  fill("weapon", ["operator", "odin", "marshal", "outlaw"].map(w => [w, title(w)]), given.get("weapon"));
+  fillMaps(given.get("map"));
+  fill("side", SIDES, given.get("side"));
+  fill("buy", BUYS, given.get("buy"));
   fill("patch", [["", "Any"]]);
   $("team").onchange = () => { fillMaps($("map").value); load(); };
   for (const id of ["weapon", "map", "side", "buy", "patch"]) $(id).onchange = load;
