@@ -230,10 +230,7 @@ function showTip(best, mx, my, width, text) {
 
 async function getOptions() { // null, with instructions on screen, when there is no data
   const res = await fetch("/api/options"), options = await res.json();
-  if (res.ok) {
-    $("demo").hidden = !options.demo;
-    return options;
-  }
+  if (res.ok) return options;
   $("problem").textContent = options.problem;
   $("empty").hidden = false;
   $("main").hidden = true;

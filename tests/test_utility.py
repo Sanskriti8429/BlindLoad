@@ -11,8 +11,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from app.server import main, make_handler  # noqa: E402
-from app.demo import write_demo  # noqa: E402
+from app.server import make_handler  # noqa: E402
 from app.utility import MissingData, Store, category, side_of, tidy, time_of, timeline  # noqa: E402
 from core.parse_match import ABILITY_COLS, KILL_COLS, LOADOUT_COLS, ROUND_COLS  # noqa: E402
 
@@ -113,15 +112,3 @@ def test_timeline():
 def test_time_bar_keeps_all_times_when_one_is_chosen(tmp_path):
     r = Store(make_tables(tmp_path)).query({"map": "haven", "time": "mid"})
     assert len(r["casts"]) == 2 and sum(r["timeline"]) == 14
-
-
-def test_demo_data_loads_and_shows_habits(tmp_path):
-    s = Store(write_demo(tmp_path))
-    r = s.query({"map": "sample ridge", "team": "n", "side": "defender", "category": "Traps and placed utility"})
-    assert r["spots"][0]["rounds"] > 20 and r["floor"] and s.aim_ok
-
-
-def test_real_data_cannot_be_made_public(monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["server.py", "--public"])
-    with pytest.raises(SystemExit, match="license"):
-        main()

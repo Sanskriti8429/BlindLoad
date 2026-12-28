@@ -11,7 +11,7 @@
 <header>
   <div class="top"><p class="brand"><svg viewBox="0 0 26 26" aria-hidden="true"><path d="M3 4 23 13 3 22Z" fill="#63c5f2"/><path d="M3 4 13 13 3 22Z" fill="#0f212b" opacity=".62"/></svg>BlindLoad</p>
     <nav><a href="/" aria-current="page">Utility</a><a href="/operator">Operator</a></nav>
-    <p id="demo" hidden>Sample data: every team, player and result is invented</p></div>
+    <p id="source">Match data: GRID</p></div>
   <h1 class="ask">
     <span>Where does</span> <select id="team" aria-label="Team"></select>
     <span>use</span> <select id="category" aria-label="Type of utility"></select>
@@ -53,8 +53,6 @@
   <p id="problem"></p>
   <p>Run this in the project folder, then restart the app:</p>
   <pre>python core/parse_match.py --find "VCT Americas - Kickoff 2025" --limit 22</pre>
-  <p>Or try it with invented sample data:</p>
-  <pre>python app/server.py --demo</pre>
 </section>
 <script src="/common.js"></script>
 <script src="/app.js"></script>

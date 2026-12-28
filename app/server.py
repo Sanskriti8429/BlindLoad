@@ -4,17 +4,10 @@
 
 Then open http://127.0.0.1:8000 in a browser. It only answers this computer,
 because the match data may not be shared.
-
-    python app/server.py --demo            invented sample data, no download needed
-    python app/server.py --demo --public   the same, reachable by others (for hosting)
-
---public works only with --demo, so real match data can never be put online.
 """
 import argparse
 import json
-import os
 import sys
-import tempfile
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -22,7 +15,6 @@ from urllib.parse import parse_qsl, urlsplit
 
 PROJECT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT))
-from app.demo import write_demo  # noqa: E402
 from app.operator_profile import profile  # noqa: E402
 from app.utility import MissingData, Store  # noqa: E402
 
@@ -31,12 +23,12 @@ PAGES = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css
          "/operator": ("operator.html", "text/html"), "/operator.js": ("operator.js", "text/javascript")}
 
 
-def make_handler(store, problem="", demo=False, public=False):
+def make_handler(store, problem=""):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             url = urlsplit(self.path)
             host = self.headers.get("Host", "").rsplit(":", 1)[0]
-            if not public and host not in ("127.0.0.1", "localhost"):
+            if host not in ("127.0.0.1", "localhost"):
                 return self.reply(403, b"Local use only", "text/plain")
             if url.path in PAGES:
                 name, kind = PAGES[url.path]
@@ -45,7 +37,7 @@ def make_handler(store, problem="", demo=False, public=False):
                 if store is None:
                     return self.send(503, {"problem": problem})
                 if url.path == "/api/options":
-                    return self.send(200, store.options() | {"demo": demo})
+                    return self.send(200, store.options())
                 filters = dict(parse_qsl(url.query))
                 return self.send(200, profile(store, filters) if url.path == "/api/operator" else store.query(filters))
             self.reply(404, b"Not found", "text/plain")
@@ -71,20 +63,12 @@ def make_handler(store, problem="", demo=False, public=False):
 
 def main():
     ap = argparse.ArgumentParser(description="BlindLoad local app")
-    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
-    ap.add_argument("--demo", action="store_true", help="use invented sample data")
-    ap.add_argument("--public", action="store_true", help="let other computers connect (only with --demo)")
+    ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--data", default=str(PROJECT / "data" / "processed"))
     args = ap.parse_args()
-    if args.public and not args.demo:
-        raise SystemExit("--public needs --demo. The dataset license does not allow putting match data online.")
     store, problem = None, ""
     try:
-        if args.demo:
-            with tempfile.TemporaryDirectory() as folder:
-                store = Store(write_demo(folder))
-        else:
-            store = Store(args.data)
+        store = Store(args.data)
         print(f"Loaded {len(store.casts)} ability casts from {store.options()['matches']} matches")
         print("Casts by type:", dict(Counter(c["category"] for c in store.casts).most_common()))
         other = Counter(c["ability"] for c in store.casts if c["category"].startswith("Movement"))
@@ -98,8 +82,7 @@ def main():
         problem = str(e)
         print(f"CHECK: {problem} Run core/parse_match.py first.")
     try:
-        server = ThreadingHTTPServer(("0.0.0.0" if args.public else "127.0.0.1", args.port),
-                                     make_handler(store, problem, args.demo, args.public))
+        server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(store, problem))
     except OSError:
         raise SystemExit(f"Port {args.port} is busy. Try: python app/server.py --port {args.port + 1}")
     print(f"\nBlindLoad is running. Open http://127.0.0.1:{args.port}\nPress Ctrl+C to stop.")
