@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BlindLoad utility map</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <p class="brand">BlindLoad</p>
+  <h1 class="ask">
+    <span>Where does</span> <select id="team" aria-label="Team"></select>
+    <span>use</span> <select id="category" aria-label="Type of utility"></select>
+    <span>on</span> <select id="map" aria-label="Map"></select>
+    <span>when</span> <select id="side" aria-label="Side"></select><span>?</span>
+  </h1>
+  <div class="narrow">
+    <label>Agent <select id="agent"></select></label>
+    <label>Player <select id="player"></select></label>
+    <label>Ability <select id="ability"></select></label>
+    <label>Buy <select id="buy"></select></label>
+    <label>Time <select id="time"></select></label>
+    <label>Patch <select id="patch"></select></label>
+    <button id="clear" type="button">Clear these filters</button>
+  </div>
+</header>
+<main id="main">
+  <section class="board" aria-label="Map">
+    <canvas id="canvas" role="img" aria-label="Map of ability casts"></canvas>
+    <div id="tip" hidden></div>
+    <div class="tools">
+      <div class="switch" role="group" aria-label="Map style">
+        <button id="dots" type="button" aria-pressed="true">Every cast</button>
+        <button id="heat" type="button" aria-pressed="false">Heatmap</button>
+      </div>
+      <button id="rotate" type="button">Rotate map</button>
+      <p id="legend"></p>
+    </div>
+  </section>
+  <section class="findings" aria-live="polite">
+    <h2>Repeated spots</h2>
+    <p id="basis"></p>
+    <p id="warning" hidden></p>
+    <ol id="spots"></ol>
+    <p class="note">Marks show where the player stood when using the ability, not where it landed. A spot is a circle 5 metres in radius, and each round counts once.</p>
+  </section>
+</main>
+<section id="empty" hidden>
+  <h2>No match data yet</h2>
+  <p id="problem"></p>
+  <p>Run this in the project folder, then restart the app:</p>
+  <pre>python core\parse_match.py --find "VCT Americas - Kickoff 2025" --limit 22</pre>
+</section>
+<script src="/app.js"></script>
+</body>
+</html>

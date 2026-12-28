@@ -1,0 +1,214 @@
+"""BlindLoad Utility Map: finds where a team keeps using its abilities.
+
+Reads the tables made by core/parse_match.py. The position of a cast is where
+the PLAYER STOOD, not where the ability landed. GRID does not record landings.
+"""
+import csv
+import math
+import re
+from collections import Counter, defaultdict
+from pathlib import Path
+
+import numpy as np
+
+SPOT_RADIUS = 500  # centimetres: casts within 5 m count as the same spot
+FEW_ROUNDS = 20    # below this many rounds, warn that the sample is small
+
+# Coaches care most about placed utility, so it comes first.
+CATEGORIES = {
+    "Traps and placed utility": (
+        "trapwire cybercage spycam alarmbot turret nanoswarm lockdown trademark rendezvous shear "
+        "razorvine steelgarden gravnet sonicsensor barriermesh barrierorb sloworb chokehold interceptor"),
+    "Recon": (
+        "reconbolt owldrone hauntedge haunt prowler seize trailblazer seekers zeropoint nullcmd "
+        "stealthdrone fakeout neuraltheft wingman"),
+    "Smokes": (
+        "skysmoke darkcover nebula cosmicdivide poisoncloud toxicscreen viperspit cove hightide "
+        "cloudburst ruse"),
+    "Flashes": (
+        "curveball flashpoint leer blindside paranoia flashdrive guidinglight dizzy arcrose"),
+    "Damage and stall": (
+        "snakebite hothands incendiary paintshells blastpack boombot showstopper shockbolt "
+        "huntersfury aftershock faultline rollingthunder fragment moshpit meddle blaze gravitywell "
+        "novapulse cascade guidedsalvo specialdelivery armageddon stimbeacon orbitalstrike"),
+}
+CATEGORY_OF = {name: cat for cat, names in CATEGORIES.items() for name in names.split()}
+TIMES = {"setup": "buy phase", "early": "first 20 seconds", "mid": "20 to 40 seconds", "late": "after 40 seconds"}
+NEEDED = {"rounds": "loadout_start", "kills": "killer_agent", "abilities": "agent", "loadouts": "weapons"}
+
+
+class MissingData(Exception):
+    pass
+
+
+def category(ability):
+    return CATEGORY_OF.get(re.sub(r"[^a-z0-9]", "", ability.lower()), "Movement, healing and other")
+
+
+def number(text):
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def time_of(seconds):
+    if seconds is None:
+        return "setup"
+    return "early" if seconds < 20 else "mid" if seconds < 40 else "late"
+
+
+class Store:
+    """The parsed tables, held in memory and ready to filter."""
+
+    def __init__(self, folder):
+        tables = {}
+        for name, column in NEEDED.items():
+            path = Path(folder) / f"{name}.csv"
+            if not path.exists():
+                raise MissingData(f"{name}.csv was not found.")
+            with open(path, newline="", encoding="utf-8") as f:
+                tables[name] = list(csv.DictReader(f))
+            if not tables[name] or column not in tables[name][0]:
+                raise MissingData(f"{name}.csv is empty or from an older parser.")
+
+        self.team_names, self.rounds, self.floor = {}, {}, defaultdict(set)
+        for r in tables["rounds"]:
+            self.team_names[r["team_id"]] = r["team"]
+            self.rounds[self.key(r)] = {
+                "map": r["map"], "team": r["team_id"], "side": r["side"], "buy": r["buy_type"],
+                "patch": r["patch"], "agents": set(), "players": set(), "pairs": set()}
+        for r in tables["loadouts"]:
+            info = self.rounds.get(self.key(r))
+            if info:
+                info["agents"].add(r["agent"])
+                info["players"].add(r["player"])
+                info["pairs"].add((r["player"], r["agent"]))
+
+        self.casts, lengths = [], []
+        for r in tables["abilities"]:
+            x, y, info = number(r["x"]), number(r["y"]), self.rounds.get(self.key(r))
+            if x is None or y is None or info is None:
+                continue
+            seconds = number(r["seconds_into_round"])
+            ax, ay, az = (number(r[c]) for c in ("aim_x", "aim_y", "aim_z"))
+            if None not in (ax, ay, az):
+                lengths.append(math.sqrt(ax * ax + ay * ay + az * az))
+            self.casts.append({
+                "round": self.key(r), "info": info, "x": x, "y": y, "aim": (ax, ay),
+                "player": r["player"], "agent": r["agent"], "ability": r["ability"],
+                "category": category(r["ability"]), "seconds": seconds, "time": time_of(seconds)})
+            self.floor[r["map"]].add((int(x // 100), int(y // 100)))
+        for r in tables["kills"]:
+            for who in ("killer", "victim"):
+                x, y = number(r[f"{who}_x"]), number(r[f"{who}_y"])
+                if x is not None and y is not None:
+                    self.floor[r["map"]].add((int(x // 100), int(y // 100)))
+        # Only draw aim lines if the numbers really are directions (length about 1)
+        good = sum(0.9 < n < 1.1 for n in lengths)
+        self.aim_ok = bool(lengths) and good / len(lengths) > 0.9
+
+    @staticmethod
+    def key(r):
+        return (r["series_id"], r["session"], r["game_id"], r["round"], r["team_id"])
+
+    def options(self):
+        rounds = Counter((i["team"], i["map"]) for i in self.rounds.values())
+        teams = Counter()
+        for (team, _), n in rounds.items():
+            teams[team] += n
+        names = Counter(self.team_names.values())
+        label = lambda t: self.team_names[t] if names[self.team_names[t]] == 1 else f"{self.team_names[t]} ({t})"
+        return {
+            "teams": [{"id": t, "name": label(t), "rounds": n} for t, n in
+                      sorted(teams.items(), key=lambda kv: label(kv[0]).lower())],
+            "maps": {t: [m for (tt, m), _ in rounds.most_common() if tt == t] for t in teams},
+            "all_maps": [m for m, _ in Counter(i["map"] for i in self.rounds.values()).most_common()],
+            "categories": list(CATEGORIES) + ["Movement, healing and other"],
+            "matches": len({k[0] for k in self.rounds}),
+        }
+
+    def query(self, f):
+        """f holds any of: map, team, side, category, agent, player, ability, buy, time, patch."""
+        def round_ok(i, skip=()):
+            return all(not f.get(n) or n in skip or i[n] == f[n] for n in ("map", "team", "side", "buy", "patch"))
+
+        in_rounds = [c for c in self.casts if round_ok(c["info"])]
+        names = ("category", "agent", "player", "ability", "time")
+        casts = [c for c in in_rounds if all(not f.get(n) or c[n] == f[n] for n in names)]
+
+        # A fair base: only rounds where the team could have used this utility
+        chosen = [i for i in self.rounds.values() if round_ok(i)]
+        if f.get("player") and f.get("agent"):
+            chosen = [i for i in chosen if (f["player"], f["agent"]) in i["pairs"]]
+        elif f.get("player"):
+            chosen = [i for i in chosen if f["player"] in i["players"]]
+        elif f.get("agent"):
+            chosen = [i for i in chosen if f["agent"] in i["agents"]]
+        owners = {c["agent"] for c in in_rounds if (not f.get("ability") or c["ability"] == f["ability"])
+                  and (not f.get("category") or c["category"] == f["category"])}
+        if (f.get("ability") or f.get("category")) and not f.get("agent"):
+            chosen = [i for i in chosen if i["agents"] & owners]
+
+        def choices(name):
+            others = [n for n in names if n != name]
+            found = Counter(c[name] for c in in_rounds if all(not f.get(n) or c[n] == f[n] for n in others))
+            return [{"value": v, "count": n} for v, n in found.most_common() if v]
+
+        return {
+            "casts": [[round(c["x"]), round(c["y"])] + (self._aim(c["aim"])) +
+                      [c["player"], c["agent"], c["ability"], int(c["round"][3]), c["seconds"]] for c in casts],
+            "rounds": len(chosen), "rounds_used": len({c["round"] for c in casts}),
+            "matches": len({c["round"][0] for c in casts}), "few": len(chosen) < FEW_ROUNDS,
+            "base_agent": f.get("agent") or (next(iter(owners)) if len(owners) == 1 and
+                                             (f.get("ability") or f.get("category")) else ""),
+            "spots": find_spots(casts, len(chosen)), "spot_radius": SPOT_RADIUS,
+            "floor": sorted(self.floor.get(f.get("map"), ())), "aim_ok": self.aim_ok,
+            "choices": {n: choices(n) for n in ("agent", "player", "ability")},
+            "patches": sorted({i["patch"] for i in self.rounds.values() if round_ok(i, ("patch",)) and i["patch"]}),
+        }
+
+    def _aim(self, aim):
+        ax, ay = aim
+        if not self.aim_ok or ax is None or ay is None:
+            return [0, 0]
+        size = math.hypot(ax, ay)
+        return [round(ax / size, 2), round(ay / size, 2)] if size > 0.05 else [0, 0]
+
+
+def find_spots(casts, base, top=3, least=3):
+    """The places used in the most different rounds. Repeated casts in a round count once."""
+    if not casts:
+        return []
+    xy = np.array([[c["x"], c["y"]] for c in casts], dtype=float)
+    ids = {}
+    rounds = np.array([ids.setdefault(c["round"], len(ids)) for c in casts])
+    centres = np.unique((xy // 200).astype(int), axis=0) * 200.0 + 100
+    free, spots = np.ones(len(casts), dtype=bool), []
+
+    def near(point):
+        return free & (np.hypot(*(xy - point).T) <= SPOT_RADIUS)
+
+    while len(spots) < top and len(centres):
+        counts = [len(np.unique(rounds[near(c)])) for c in centres]
+        members = near(centres[int(np.argmax(counts))])
+        middle = xy[members].mean(axis=0) if members.any() else None
+        if middle is None or max(counts) < least:
+            break
+        if len(np.unique(rounds[near(middle)])) < max(counts):
+            middle = centres[int(np.argmax(counts))]  # keep the centre that covers more rounds
+        members = near(middle)
+        inside = [c for c, m in zip(casts, members) if m]
+        used = len({c["round"] for c in inside})
+        times = sorted(c["seconds"] for c in inside if c["seconds"] is not None)
+        setup = sum(c["seconds"] is None for c in inside)
+        spots.append({
+            "x": round(float(middle[0])), "y": round(float(middle[1])), "rounds": used, "of": base,
+            "ability": Counter(c["ability"] for c in inside).most_common(1)[0][0],
+            "agent": Counter(c["agent"] for c in inside).most_common(1)[0][0],
+            "players": [p for p, _ in Counter(c["player"] for c in inside).most_common(2)],
+            "when": "setup" if setup * 2 >= len(inside) else round(times[len(times) // 2]),
+        })
+        free &= ~members
+        centres = centres[np.hypot(*(centres - middle).T) > 2 * SPOT_RADIUS]
+    return spots
