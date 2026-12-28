@@ -12,9 +12,10 @@ Built for *Cloud9 x JetBrains: Sky's The Limit Hackathon 2026*, **Category 1: VA
 
 | Screen | What it answers |
 |---|---|
+| **Home** | A real match plays behind a short tour of what BlindLoad does. |
 | **Game plan** | Pick an opponent and a map, then step through their habits one at a time: their trap, their attack, their sniper, their money. Each step shows the place on the map, how often it happens, how that compares with other teams, and what to do about it. Pick Cloud9 or Cloud9 GC to scout ourselves. |
 | **Players** | Meet a team: five figures on the map, each standing where that player spends most time. Open one for a profile with their role, style, favorite places, guns, first fights, kills and deaths. |
-| **Watch a match** | Any loaded professional match, round by round, with ten moving figures in 3D. Every kill gets an instant slow-motion replay from behind the shooter. Click the floor anywhere to see its blind spots. |
+| **Watch a match** | Any loaded professional match, round by round, with ten moving figures in 3D. Every kill gets an instant slow-motion replay: over the shooter's shoulder, along the shot, then around the victim. Click the floor anywhere to see its blind spots. |
 | **My replay** | Add a screen recording of your own match, mark your fights, and see where you keep dying, why, and how professionals do in the same places. The video never leaves your computer. |
 | **Abilities** | Where do they use traps, scouting abilities, smokes and flashes? Repeated spots, a 3D heatmap, and playback of a typical round. |
 | **Sniper** | Who holds the Operator (or Odin, Marshal, Outlaw), how often, where, whether they play forward or patiently in each part of the round, and whether it changes hands. |
@@ -66,7 +67,7 @@ It opens http://127.0.0.1:8000 in your browser.
 
 ## Try this first
 
-1. On **Game plan**, pick a team and a map. Read the first step, then press **Next**.
+1. Click **Scout a team**, then pick a team and a map. Read the first step, then press **Next**.
 2. Press **Show the proof** to see the rounds behind it and what other teams tried.
 3. Press **Change team or map** and pick **Cloud9** to see what opponents could use against us.
 4. On **Watch a match**, pick a match and press **Play**. Then click the floor.

@@ -65,13 +65,13 @@ The 40% line is our own choice. Prices were checked for patch 13.11. The advice 
 - **What is real:** the time of every kill, ability and plant, where the players stood at those moments, and a few recorded positions of everyone in each round.
 - **What is estimated:** the walk in between. The player waits, then takes the shortest way over the map's floor at about 5.4 metres per second, and arrives on time. If there was less time than that, they move faster.
 - A figure turns toward the victim when it shoots and along the aim direction when it uses an ability. At other times it faces the way it walks.
-- The instant replay starts 1.6 seconds before the kill and runs at about half speed.
+- The instant replay starts 1.5 seconds before the kill and slows to a fifth of normal speed as the shot lands. Running, aiming and falling are animated by us. The data only says where, when and with which gun.
 
 ## Blind spots
 
 - From the clicked place, straight lines are drawn to every square metre of floor within 38 metres. If a line leaves the floor, a wall is in the way and that square is hidden.
 - A hiding place is hidden floor right beside floor you can see, 2 to 26 metres away. At most eight are shown, at least 6 metres apart.
-- Walls are the edge of where players were seen. Boxes, doors, windows and height aren't included, so this is a guide and not an exact line of sight.
+- Walls are the straightened edge of where players were seen, the same ones drawn on the map. Boxes, doors, windows and height aren't included, so this is a guide and not an exact line of sight.
 - **Check:** the app tests the same lines on real gun kills from the loaded matches (up to about 900 on each map) and shows how many were clear. Kills through walls and smokes count against it.
 
 ## My replay
@@ -97,7 +97,11 @@ Spike sites are where the spike was planted most. Starting areas are where each 
 
 The floor is every square metre where players were seen. Its height comes from the height recorded with ability casts, using a low value in each square because players also cast while jumping.
 
-The lighting is calculated in high dynamic range and then fitted to a normal screen. It uses reflections, soft shade in corners and lamps on the spike sites. On slow computers the soft shade turns itself off.
+**What is real and what is decoration.** The floor, its height and its edge come from player and ability positions. The edge is straightened into walls, which moves it by less than about a metre in most places. Buildings, roofs, plants, rock and sky are decoration. They fill places where nobody was seen, so a roof means "no data here", not "there is a building here". Each map has its own time of day and stone color, which are our own choice.
+
+**Figures.** One original outfit for each role (Duelist, Initiator, Controller, Sentinel), with a suit color for each player. They are not the game's agents. From far away they are drawn at three times life size so they can be seen.
+
+**Picture.** Light is calculated in high dynamic range and fitted to a normal screen. Surfaces, clouds and figures are computed by the app, and no picture files are used. On "Graphics: auto", the app lowers sharpness and soft shade when a computer can't keep up.
 
 ## Limits
 

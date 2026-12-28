@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BlindLoad game plan</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Cpath d='M2 5h9l4 4H6v10h9l-4 4H2Z' fill='%238aa'/%3E%3Cpath d='M13 14 26 6v16Z' fill='%236fc8ff'/%3E%3C/svg%3E">
+<meta name="description" content="BlindLoad turns VALORANT match data into scouting a coach can use before the next match.">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div class="top"><a class="brand" href="/"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M2 5h9l4 4H6v10h9l-4 4H2Z" fill="currentColor"/><path d="M13 14 26 6v16Z" fill="#6fc8ff"/></svg>BlindLoad</a>
+    <nav><a href="/plan" aria-current="page">Game plan</a><a href="/players">Players</a><a href="/replay">My replay</a><a href="/match">Watch a match</a><details class="menu"><summary>More</summary><div><a href="/utility">Abilities</a><a href="/operator">Sniper</a><a href="/radar">Guess their buy</a><a href="/buy">What to buy</a></div></details></nav>
+    <div id="help"><button id="guide-open" type="button">Help</button><button id="about-open" type="button">About</button></div></div>
+  <h1 class="ask" id="versus" hidden><span id="who"></span> <button id="change" type="button">Change team or map</button></h1>
+</header>
+<main id="main">
+  <section class="board" aria-label="Map">
+    <div class="stage">
+      <div class="tools"><button id="rotate" type="button">Rotate</button><button id="top" type="button">Top view</button><button id="home" type="button">Whole map</button></div>
+      <canvas id="canvas" role="img" aria-label="Map with the place this step is about"></canvas>
+      <div id="tip" hidden></div>
+    </div>
+  </section>
+  <section class="when plan" id="plan" aria-live="polite" hidden>
+    <div id="steps" role="tablist" aria-label="Steps of the plan"></div>
+    <div class="say"><h2 id="headline"></h2><p id="line"></p><div id="often"></div></div>
+    <div class="do"><h3 id="do-head"></h3><p id="do-text"></p></div>
+    <div class="move"><button id="proof" type="button">Show the proof</button><button id="back" type="button">Back</button><button id="next" class="go" type="button">Next</button></div>
+  </section>
+</main>
+<section id="menu" hidden>
+  <h1 id="menu-title"></h1>
+  <p id="menu-help"></p>
+  <input id="search" type="search" placeholder="Search teams" aria-label="Search teams" hidden>
+  <div id="tiles"></div>
+  <button id="menu-back" type="button" hidden>Back to teams</button>
+</section>
+<dialog id="evidence"></dialog>
+<section id="empty" hidden>
+  <h2>No match data yet</h2>
+  <p id="problem"></p>
+  <p>Run this in the project folder, then restart the app:</p>
+  <pre>python core/parse_match.py --find "VCT Americas - Kickoff 2025" "Game Changers NA - Split 1 2026" --limit 60</pre>
+</section>
+<script src="/vendor/three.js"></script>
+<script src="/common.js"></script>
+<script src="/sky.js"></script>
+<script src="/arena.js"></script>
+<script src="/figures.js"></script>
+<script src="/scene.js"></script>
+<script src="/brief.js"></script>
+</body>
+</html>

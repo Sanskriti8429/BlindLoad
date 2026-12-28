@@ -1,0 +1,59 @@
+"use strict";
+/* Turns one recorded round into what everybody is doing at any moment, so the
+   round can be played, slowed down and dragged back and forth. */
+const COLOR = { attacker: 0xff7446, defender: 0x35d6a4 };
+const side = p => p.side.startsWith("att") ? "attacker" : "defender";
+const mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+
+function onPath(path, time) {
+  let a = 0, b = path.length;
+  while (a < b) { const m = (a + b) >> 1; if (path[m][0] > time) b = m; else a = m + 1; }
+  if (a === 0) return [path[0][1], path[0][2]];
+  const p = path[a - 1], q = path[a];
+  if (!q || q[0] === p[0]) return [p[1], p[2]];
+  const f = (time - p[0]) / (q[0] - p[0]);
+  return [p[1] + (q[1] - p[1]) * f, p[2] + (q[2] - p[2]) * f];
+}
+// Rounds off corners by averaging a short stretch of the walk
+function smoothPath(p, time) {
+  const end = p.died ?? Infinity;
+  let x = 0, y = 0;
+  for (const d of [-0.32, -0.16, 0, 0.16, 0.32]) { const q = onPath(p.path, Math.max(0, Math.min(end, time + d))); x += q[0] / 5; y += q[1] / 5; }
+  return [x, y];
+}
+const angle = (dx, dy) => Math.atan2(dx, dy); // from game directions to the way a figure faces
+
+function stageAt(round, time) {
+  return round.players.map(p => {
+    const dead = p.died !== null && time >= p.died ? time - p.died : undefined, now = Math.min(time, p.died ?? time);
+    const [x, y] = smoothPath(p, now), [x0, y0] = smoothPath(p, Math.max(0, now - 0.12)), [x1, y1] = smoothPath(p, now + 0.12);
+    const speed = Math.min(6, Math.hypot(x1 - x0, y1 - y0) / 24), out = { id: p.id, x, y, dead, down: dead !== undefined, speed: dead === undefined ? speed : 0, way: speed > 0.4 ? angle(x1 - x0, y1 - y0) : null, aim: 0 };
+    let shot = null;
+    for (const k of round.kills) if (k.killer === p.id && time > k.t - 0.9 && time < k.t + 0.8 && (!shot || Math.abs(k.t - time) < Math.abs(shot.t - time))) shot = k;
+    // at the shot itself, both stand exactly where the data says
+    const pin = (px, py, gap) => { const w = Math.max(0, Math.min(1, (1.0 - gap) / 0.45)); out.x += (px - out.x) * w; out.y += (py - out.y) * w; };
+    if (shot) pin(shot.x, shot.y, Math.abs(time - shot.t));
+    if (shot) { out.way = angle(shot.x2 - shot.x, shot.y2 - shot.y); out.aim = 1; if (time >= shot.t) out.shot = time - shot.t; }
+    else {
+      const used = round.casts.find(c => c.player === p.id && time >= c.t - 0.35 && time < c.t + 0.7);
+      if (used) { if (used.ax || used.ay) out.way = angle(used.ax, used.ay); if (time >= used.t) out.cast = time - used.t; }
+    }
+    const end = round.kills.find(q => q.victim === p.id);
+    if (end && time > end.t - 1) pin(end.x2, end.y2, Math.max(0, end.t - time));
+    if (dead !== undefined) { const k = end; if (k) { out.hit = angle(k.x2 - k.x, k.y2 - k.y); out.way = out.hit + Math.PI; } }
+    return out;
+  });
+}
+// Lights up everything that happened between two moments
+function stageEvents(world, round, a, b, slow = 1) {
+  if (!world) return;
+  for (const c of round.casts) if (c.t > a && c.t <= b) world.spark("cast", c);
+  for (const k of round.kills) if (k.t > a && k.t <= b) world.spark("shot", k, slow);
+  for (const e of round.events) if (e.kind === "explode" && e.t > a && e.t <= b) { const p = round.events.find(q => q.kind === "plant" && q.x !== null); if (p) world.spark("blast", p); }
+}
+function stageSpike(world, round, time) {
+  const plant = round.events.find(e => e.kind === "plant" && e.x !== null && e.t <= time), over = round.events.some(e => e.kind !== "plant" && e.t <= time);
+  world?.spike(plant && !over ? plant : null);
+}
+// A replay slows right down as the shot lands
+const REPLAY = { from: -1.5, to: 2.3, pace: u => u < -0.22 ? 0.85 : u < 0.42 ? 0.20 : 0.62 };

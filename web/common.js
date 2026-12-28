@@ -237,7 +237,7 @@ function showTip(best, mx, my, width, text) {
 }
 
 function setGround(cells, map) {
-  world?.ground(cells);
+  world?.ground(cells, map);
   world?.places(atlas[map] || []);
 }
 
@@ -245,6 +245,7 @@ function setGround(cells, map) {
 function startMap(draw, hover) {
   world = createWorld(document.querySelector(".stage"));
   $("canvas").hidden = !!world;
+  graphicsButton();
   $("home").hidden = $("top").hidden = !world;
   $("home").onclick = () => world.home();
   $("top").onclick = () => world.top();
@@ -253,6 +254,18 @@ function startMap(draw, hover) {
   surface.onpointermove = e => { if (!e.buttons) hover(e); };
   surface.onpointerleave = surface.onpointerdown = () => { $("tip").hidden = true; };
   if (!world) new ResizeObserver(draw).observe($("canvas"));
+}
+
+// Lets people choose between looks and speed
+function graphicsButton() {
+  if (!world) return;
+  const names = { auto: "Graphics: auto", best: "Graphics: best", fast: "Graphics: fast" }, b = document.createElement("button");
+  b.type = "button";
+  b.id = "graphics";
+  b.title = "Auto makes the picture lighter if this computer is struggling";
+  b.textContent = names[world.quality()];
+  b.onclick = () => { b.textContent = names[world.quality({ auto: "best", best: "fast", fast: "auto" }[world.quality()])]; };
+  $("help").prepend(b);
 }
 
 // ---- the same team, map and side follow you from screen to screen, and the address can be shared
@@ -362,7 +375,11 @@ const GUIDES = {
     "Say how last round went. BlindLoad finds earlier rounds where this team was in the same situation.",
     "Press the button. You'll see save, half buy or full buy, with the exact gun and shields.",
     "The other screens show where this team plays and what they do with their abilities."]],
-  "/": ["Your game plan", ["Pick who we're playing, then the map.",
+  "/": ["Welcome to BlindLoad", ["BlindLoad learns from recorded professional matches. Nothing here touches your game.",
+    "Start with Scout a team. Pick who you're playing and the map, and you'll get a short plan.",
+    "Watch a match plays real rounds in 3D, with a replay of every kill.",
+    "My replay helps you learn from a recording of your own game."]],
+  "/plan": ["Your game plan", ["Pick who we're playing, then the map.",
     "You'll see one habit at a time: what they do, where, and how often. Ten blocks stand for ten rounds.",
     "The box on the right says what to do about it.",
     "Press Next for the next habit. Press Show the proof to see the numbers behind it."]],
@@ -435,14 +452,20 @@ const store = { // small things worth keeping between visits; some browsers bloc
   get(key) { try { return JSON.parse(localStorage.getItem("blindload-" + key)); } catch { return null; } },
   set(key, value) { try { localStorage.setItem("blindload-" + key, JSON.stringify(value)); } catch { /* not kept */ } },
 };
-// A small picture of a map, for tiles
-function outline(canvas, cells) {
+// A small raised picture of a map, for tiles, in that map's own colours
+function outline(canvas, cells, name) {
   const w = canvas.width = canvas.clientWidth * 2, h = canvas.height = canvas.clientHeight * 2, g = canvas.getContext("2d");
-  const at = cells.map(([x, y]) => [y, -x]), xs = at.map(p => p[0]), ys = at.map(p => p[1]);
-  const x0 = Math.min(...xs), y0 = Math.min(...ys), k = Math.min(w / (Math.max(...xs) - x0 + 2), h / (Math.max(...ys) - y0 + 2));
-  const ox = (w - k * (Math.max(...xs) - x0)) / 2, oy = (h - k * (Math.max(...ys) - y0)) / 2;
-  g.fillStyle = "#4d8ba3";
-  for (const [x, y] of at) g.fillRect(ox + (x - x0) * k - k * 0.6, oy + (y - y0) * k - k * 0.6, k * 1.2, k * 1.2);
+  if (!w || !cells?.length) return;
+  const look = typeof lookOf === "function" ? lookOf(name) : null, css = (n, k = 1) => `rgb(${[n >> 16, n >> 8 & 255, n & 255].map(v => Math.min(255, Math.round(v * k))).join()})`;
+  const at = cells.map(([x, y]) => [y * 0.98 - x * 0.17, (-x * 0.98 - y * 0.17) * 0.66]), xs = at.map(p => p[0]), ys = at.map(p => p[1]); // seen from an angle
+  const x0 = Math.min(...xs), y0 = Math.min(...ys), k = Math.min(w / (Math.max(...xs) - x0 + 5), h / (Math.max(...ys) - y0 + 9));
+  const ox = (w - k * (Math.max(...xs) - x0)) / 2, oy = (h - k * (Math.max(...ys) - y0 + 4)) / 2;
+  const layer = (lift, color, big) => { g.fillStyle = color; for (const [x, y] of at) g.fillRect(ox + (x - x0) * k - k * big, oy + (y - y0) * k - k * big * 0.8 + lift * k, k * big * 2, k * big * 1.6); };
+  const stone = look ? look.floor : 0x9fb2c4;
+  g.filter = `blur(${Math.round(k * 1.6)}px)`; layer(8, "rgba(6,12,28,.55)", 1.2); g.filter = "none";
+  for (let i = 9; i > 1; i--) layer(i * 0.55, css(look ? look.rock : 0x5c6b7c, 0.72 - i * 0.045), 1.45);
+  layer(0.4, css(look ? look.wall : 0xdfe8f0, 1.06), 1.45);
+  layer(0.6, css(stone, 0.94), 0.92);
 }
 function mapTile(name, note, thumb, onPick) {
   const b = document.createElement("button"), c = make(b, "canvas");
@@ -451,7 +474,9 @@ function mapTile(name, note, thumb, onPick) {
   make(b, "b", "", title(name));
   make(b, "span", "", note);
   b.onclick = onPick;
-  requestAnimationFrame(() => outline(c, thumb));
+  const look = typeof lookOf === "function" ? lookOf(name) : null, hex = n => "#" + n.toString(16).padStart(6, "0");
+  if (look) { b.style.setProperty("--high", hex(look.zenith)); b.style.setProperty("--low", hex(look.horizon)); }
+  requestAnimationFrame(() => outline(c, thumb, name));
   return b;
 }
 function welcome() { // the guide opens by itself once, on the first visit

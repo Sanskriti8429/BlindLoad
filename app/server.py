@@ -26,7 +26,7 @@ from app.replay import review  # noqa: E402
 from app.radar import Radar  # noqa: E402
 from app.utility import MissingData, Store  # noqa: E402
 
-PAGES = {"/": ("index.html", "text/html"), "/buy.js": ("buy.js", "text/javascript"),
+PAGES = {"/": ("index.html", "text/html"), "/home.js": ("home.js", "text/javascript"), "/plan": ("plan.html", "text/html"), "/buy.js": ("buy.js", "text/javascript"),
          "/match": ("match.html", "text/html"), "/match.js": ("match.js", "text/javascript"),
          "/players": ("players.html", "text/html"), "/players.js": ("players.js", "text/javascript"),
          "/replay": ("replay.html", "text/html"), "/replay.js": ("replay.js", "text/javascript"),
@@ -35,7 +35,8 @@ PAGES = {"/": ("index.html", "text/html"), "/buy.js": ("buy.js", "text/javascrip
          "/app.js": ("app.js", "text/javascript"), "/common.js": ("common.js", "text/javascript"),
          "/operator": ("operator.html", "text/html"), "/operator.js": ("operator.js", "text/javascript"),
          "/radar": ("radar.html", "text/html"), "/radar.js": ("radar.js", "text/javascript"),
-         "/scene.js": ("scene.js", "text/javascript"), "/vendor/three.js": ("vendor/three.js", "text/javascript")}
+         "/scene.js": ("scene.js", "text/javascript"), "/sky.js": ("sky.js", "text/javascript"), "/arena.js": ("arena.js", "text/javascript"),
+         "/figures.js": ("figures.js", "text/javascript"), "/stage.js": ("stage.js", "text/javascript"), "/vendor/three.js": ("vendor/three.js", "text/javascript")}
 PAGES |= {f"/vendor/{name}.woff2": (f"vendor/{name}.woff2", "font/woff2") for name in (
     "saira-latin-400-normal", "saira-latin-600-normal",
     "saira-condensed-latin-500-normal", "saira-condensed-latin-700-normal")}

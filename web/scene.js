@@ -1,7 +1,7 @@
 "use strict";
-/* The 3D map. Everything is built from the match data: the floor from where
-   players were seen, its height from where abilities were cast. The low walls
-   mark the edge of that area; they are not the game's real walls.
+/* The 3D world: a map from the match data, floating above the clouds, and
+   everything that happens on it. sky.js makes the light, arena.js the map and
+   figures.js the people.
    Units: 1 = 1 metre. Game x points up the screen, game y to the right. */
 
 function createWorld(stage) {
@@ -12,244 +12,108 @@ function createWorld(stage) {
   } catch { return null; } // no 3D on this computer: the flat map is used instead
   canvas.className = "world";
   stage.prepend(canvas);
+  stage.classList.add("arriving");
   const labels = document.createElement("div");
   labels.className = "labels";
   stage.append(labels);
 
-  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const scene = new T.Scene();
-  scene.background = new T.Color(0x070d12);
-  scene.fog = new T.FogExp2(0x070d12, 0.0032);
-  const camera = new T.PerspectiveCamera(32, 1, 1, 900);
-  const controls = new T.OrbitControls(camera, canvas);
-  Object.assign(controls, { enableDamping: true, dampingFactor: 0.08, maxPolarAngle: 1.38, minDistance: 18, maxDistance: 330, screenSpacePanning: false });
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, FOV = 32;
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(FOV, 1, 1, 900), controls = new T.OrbitControls(camera, canvas);
+  Object.assign(controls, { enableDamping: true, dampingFactor: 0.07, rotateSpeed: 0.7, zoomSpeed: 0.8, maxPolarAngle: 1.36, minDistance: 14, maxDistance: 330, screenSpacePanning: false });
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.toneMapping = T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
 
-  scene.add(new T.HemisphereLight(0x8fc4e0, 0x0a141b, 1.0));
-  const sun = new T.DirectionalLight(0xffe2bd, 2.6);
+  const sky = createSky(renderer), kit = arenaKit(sky);
+  scene.background = sky.picture;
+  const fill = new T.HemisphereLight(0xffffff, 0x888888, 1), sun = new T.DirectionalLight(0xffffff, 3), flash = new T.PointLight(0xffc27a, 0, 16, 1.8);
   sun.castShadow = true;
   sun.shadow.mapSize.set(4096, 4096);
-  sun.shadow.bias = -0.0006;
-  sun.shadow.normalBias = 0.05;
-  scene.add(sun, sun.target);
-  const rim = new T.DirectionalLight(0x3aa8e0, 1.5);
-  scene.add(rim, rim.target);
+  scene.add(fill, sun, sun.target, flash);
 
-  { // light from all around, so metal and wet floor have something to reflect
-    const maker = new T.PMREMGenerator(renderer);
-    scene.environment = maker.fromScene(new T.RoomEnvironment(), 0.03).texture;
-    scene.environmentIntensity = 0.34;
-    maker.dispose();
-  }
   const composer = new T.EffectComposer(renderer, new T.WebGLRenderTarget(4, 4, { type: T.HalfFloatType, samples: 4 }));
   composer.addPass(new T.RenderPass(scene, camera));
-  const corners = new T.GTAOPass(scene, camera, 4, 4); // soft shade where walls meet the floor
-  corners.updateGtaoMaterial({ radius: 2.6, distanceExponent: 1.4, thickness: 1.5, scale: 1.25, samples: 12 });
-  corners.blendIntensity = 0.9;
+  const corners = new T.GTAOPass(scene, camera, 4, 4); // soft shade where things meet
+  corners.updateGtaoMaterial({ radius: 2.2, distanceExponent: 1.4, thickness: 1.5, scale: 1.2, samples: 12 });
+  corners.blendIntensity = 0.85;
   corners._overrideVisibility = () => scene.traverse(o => { // light, lines and glass cast no soft shade
     if (o.visible && (o.isLine || o.isPoints || o.material?.transparent)) { o.visible = false; corners._visibilityCache.push(o); }
   });
   corners._restoreVisibility = () => { corners._visibilityCache.forEach(o => { o.visible = true; }); corners._visibilityCache.length = 0; };
   composer.addPass(corners);
-  const bloom = new T.UnrealBloomPass(new T.Vector2(4, 4), 0.5, 0.5, 0.8);
+  const bloom = new T.UnrealBloomPass(new T.Vector2(4, 4), 0.34, 0.6, 1.0);
   composer.addPass(bloom);
   composer.addPass(new T.OutputPass());
-  composer.addPass(new T.ShaderPass({ // final grade: cooler shadows, warmer lights, darker edges
-    uniforms: { tDiffuse: { value: null } },
+  const grade = new T.ShaderPass({ // final grade: richer colour, darker edges, a little film grain, and the cut to a replay
+    uniforms: { tDiffuse: { value: null }, cut: { value: 0 }, film: { value: 0 }, seed: { value: 0 } },
     vertexShader: "varying vec2 v; void main(){ v = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }",
-    fragmentShader: `uniform sampler2D tDiffuse; varying vec2 v;
-      void main(){ vec3 c = texture2D(tDiffuse, v).rgb; float l = dot(c, vec3(.2126, .7152, .0722));
-        c = mix(vec3(l), c, 1.14); c += mix(vec3(-.006, .004, .014), vec3(.016, .006, -.012), smoothstep(.15, .75, l));
-        c = mix(c, c * c * (3. - 2. * c), .28); vec2 d = v - .5; c *= 1. - .55 * smoothstep(.28, .85, length(d));
-        gl_FragColor = vec4(c, 1.); }` }));
+    fragmentShader: `uniform sampler2D tDiffuse; uniform float cut, film, seed; varying vec2 v;
+      void main(){ vec2 d = v - .5; float split = (.0007 + film * .0010 + cut * .02) * dot(d, d) * 4.;
+        vec3 c = vec3(texture2D(tDiffuse, v - d * split).r, texture2D(tDiffuse, v).g, texture2D(tDiffuse, v + d * split).b);
+        float l = dot(c, vec3(.2126, .7152, .0722)); c = mix(vec3(l), c, 1.20); c = mix(c, c * c * (3. - 2. * c), .22 + film * .14);
+        c *= 1. - (.34 + film * .22) * smoothstep(.30, .86, length(d));
+        c += (fract(sin(dot(v + seed, vec2(12.9898, 78.233))) * 43758.5453) - .5) * .014;
+        c = mix(c, vec3(1., .97, .92), cut * .85); gl_FragColor = vec4(c, 1.); }` });
+  composer.addPass(grade);
 
-  // ---- the ground, built once per map
-  let model = null, heightAt = () => 0, box = { cx: 0, cz: 0, w: 60, d: 60 }, floorCells = null, labelled = [];
-
-  function surfaceMaterial() {
-    const m = new T.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.62, metalness: 0.12 });
-    m.onBeforeCompile = s => { // grid, height lines and a little grain, drawn in the shader
-      s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vPlace;")
-        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvPlace = position;");
-      s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>
-        varying vec3 vPlace;
-        float grain(vec2 p) { return fract(sin(dot(floor(p), vec2(127.1, 311.7))) * 43758.5453); }
-        float stripe(float v, float every, float width) {
-          float d = abs(fract(v / every - 0.5) - 0.5) * every;
-          return 1.0 - smoothstep(0.0, max(fwidth(v), 1e-4) * width, d);
-        }`)
-        .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-        float puddle = sin(vPlace.x * .21 + sin(vPlace.z * .13) * 2.) * sin(vPlace.z * .17 + 1.7);
-        roughnessFactor = mix(roughnessFactor, .2, smoothstep(.35, .85, puddle)) + grain(vPlace.xz * 5.) * .1;`)
-        .replace("#include <color_fragment>", `#include <color_fragment>
-        float slab = grain(vPlace.xz / 2.0) * 0.10 + grain(vPlace.xz * 5.0) * 0.05;
-        diffuseColor.rgb *= 0.92 + slab;
-        diffuseColor.rgb *= 1.0 - 0.16 * max(stripe(vPlace.x, 2.0, 1.2), stripe(vPlace.z, 2.0, 1.2));
-        diffuseColor.rgb += vec3(0.012, 0.045, 0.062) * max(stripe(vPlace.x, 10.0, 1.4), stripe(vPlace.z, 10.0, 1.4));
-        diffuseColor.rgb += vec3(0.008, 0.04, 0.055) * stripe(vPlace.y, 1.0, 1.3);`);
-    };
-    return m;
+  // ---- quality: best where the computer can keep up, lighter where it can't
+  const LEVELS = [{ sharp: 2, ao: true, shadow: 4096, sky: 0.5 }, { sharp: 1.5, ao: true, shadow: 2048, sky: 0.4 }, { sharp: 1.15, ao: false, shadow: 2048, sky: 0.33 }, { sharp: 0.85, ao: false, shadow: 1024, sky: 0.22 }];
+  let choice = store.get("graphics") || "auto", grade_ = choice === "best" ? 0 : choice === "fast" ? 3 : Math.min(3, store.get("graphics-level") || 0), wide = 1, tall = 1;
+  function setQuality(n) {
+    const q = LEVELS[grade_ = n], dpr = Math.min(devicePixelRatio || 1, q.sharp);
+    corners.enabled = q.ao;
+    if (sun.shadow.mapSize.x !== q.shadow) { sun.shadow.mapSize.set(q.shadow, q.shadow); sun.shadow.map?.dispose(); sun.shadow.map = null; }
+    renderer.setPixelRatio(dpr); renderer.setSize(wide, tall, false);
+    composer.setPixelRatio(dpr); composer.setSize(wide, tall);
+    sky.resize(wide * dpr * q.sky, tall * dpr * q.sky);
+    renderer.shadowMap.needsUpdate = true;
+    wake();
   }
 
-  let openAt = () => false; // is there floor at this place?
-  function buildGround(cells) {
+  // ---- the map, built once per map
+  let arena = null, look = LOOKS.golden, floorCells = null, box = { cx: 0, cz: 0, w: 60, d: 60, size: 70 }, labelled = [], level = 1.9, dim = 0, wantDim = 0;
+  const heightAt = (X, Z) => arena ? arena.heightAt(X, Z) : 0, openAt = (X, Z) => !!arena && arena.openAt(X, Z);
+  function wearSky(name) {
+    look = lookOf(name);
+    scene.environment = sky.wear(look);
+    scene.environmentIntensity = 0.72;
+    sun.color.set(look.light); fill.color.set(look.fill); fill.groundColor.set(look.floor); fill.intensity = look.fillPower * 0.8;
+    renderer.toneMappingExposure = look.exposure * 1.1;
+    kit.strip.color.set(look.accent).multiplyScalar(look.strip * 1.5);
+    document.documentElement.style.setProperty("--dawn", "#" + new T.Color(look.horizon).getHexString());
+  }
+  wearSky("");
+  function lightOn(X, Y, Z, reach) { // points the shadow camera at the part being looked at
+    sun.target.position.set(X, Y, Z);
+    sun.position.copy(sun.target.position).addScaledVector(sky.sun, reach * 1.9 + 20);
+    Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: reach * 3.8 + 40 });
+    sun.shadow.camera.updateProjectionMatrix();
+    sun.shadow.bias = -0.0004; sun.shadow.normalBias = reach > 40 ? 0.06 : 0.025;
+    renderer.shadowMap.needsUpdate = true;
+  }
+  function buildGround(cells, name = "") {
     if (cells === floorCells) return;
     floorCells = cells;
-    if (model) { scene.remove(model); model.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); }); }
-    model = null;
-    if (!cells.length) return;
-    const pad = 7;
-    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-    for (const [x, y] of cells) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-    x0 -= pad; y0 -= pad;
-    const W = y1 - y0 + pad + 1, D = x1 - x0 + pad + 1; // columns follow game y, rows follow game x
-    let mask = new Float32Array(W * D), high = new Float32Array(W * D), known = new Uint8Array(W * D);
-    for (const [x, y, h = 0] of cells) { const i = (x - x0) * W + (y - y0); mask[i] = 1; high[i] = h; known[i] = 1; }
-
-    const around = [-1, 1, -W, W, -W - 1, -W + 1, W - 1, W + 1];
-    const spread = (a, want) => a.map((v, i) => { // grow (1) or shrink (0) the shape by one square
-      const r = Math.floor(i / W), c = i % W;
-      if (r < 1 || c < 1 || r > D - 2 || c > W - 2) return 0;
-      return around.some(o => a[i + o] === want) ? want : v;
-    });
-    mask = spread(spread(mask, 1), 0); // closes gaps of up to 2 m left by patchy data
-    for (let pass = 0; pass < pad; pass++) { // carry heights outwards for the walls
-      const was = known.slice();
-      for (let i = W + 1; i < W * D - W - 1; i++) {
-        if (was[i]) continue;
-        let sum = 0, n = 0;
-        for (const o of around) if (was[i + o]) { sum += high[i + o]; n++; }
-        if (n) { high[i] = sum / n; known[i] = 1; }
-      }
-    }
-    const smooth = (a, sigma) => {
-      const reach = Math.ceil(sigma * 3), k = [];
-      for (let i = -reach; i <= reach; i++) k.push(Math.exp(-0.5 * (i / sigma) ** 2));
-      const total = k.reduce((p, q) => p + q), out = new Float32Array(a.length), mid = new Float32Array(a.length);
-      const clamp = (v, n) => Math.max(0, Math.min(n - 1, v));
-      for (let r = 0; r < D; r++) for (let c = 0; c < W; c++) { let s = 0; for (let j = -reach; j <= reach; j++) s += a[r * W + clamp(c + j, W)] * k[j + reach]; mid[r * W + c] = s / total; }
-      for (let r = 0; r < D; r++) for (let c = 0; c < W; c++) { let s = 0; for (let j = -reach; j <= reach; j++) s += mid[clamp(r + j, D) * W + c] * k[j + reach]; out[r * W + c] = s / total; }
-      return out;
-    };
-    const field = smooth(mask, 1.0), shade = smooth(mask, 2.4);
-    high = smooth(high, 0.7);
-    const sample = (a, c, r) => { // bilinear, in grid units
-      c = Math.max(0, Math.min(W - 1.001, c)); r = Math.max(0, Math.min(D - 1.001, r));
-      const i = Math.floor(c), j = Math.floor(r), u = c - i, v = r - j, p = j * W + i;
-      return (a[p] * (1 - u) + a[p + 1] * u) * (1 - v) + (a[p + W] * (1 - u) + a[p + W + 1] * u) * v;
-    };
-    // grid (c, r) -> world. Square centres sit at +0.5 m.
-    const toX = c => c + y0 + 0.5, toZ = r => -(r + x0 + 0.5);
-    openAt = (X, Z) => sample(field, X - y0 - 0.5, -Z - x0 - 0.5) > 0.44;
-    heightAt = (X, Z) => sample(high, X - y0 - 0.5, -Z - x0 - 0.5);
-    const base = -3.2;
-
-    // Marching squares: cuts a smooth outline and returns its surface and its edge.
-    const step = 0.5, inside = 0.5, rimEdge = 0.17;
-    function cut(value) {
-      const cols = Math.floor((W - 1) / step), rows = Math.floor((D - 1) / step), v = new Float32Array((cols + 1) * (rows + 1));
-      for (let r = 0; r <= rows; r++) for (let c = 0; c <= cols; c++) v[r * (cols + 1) + c] = value(sample(field, c * step, r * step));
-      const faces = [], edges = [];
-      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-        const p = r * (cols + 1) + c;
-        const q = [[c, r, v[p]], [c + 1, r, v[p + 1]], [c + 1, r + 1, v[p + cols + 2]], [c, r + 1, v[p + cols + 1]]];
-        const n = (q[0][2] > 0) + (q[1][2] > 0) + (q[2][2] > 0) + (q[3][2] > 0);
-        if (!n) continue;
-        const poly = [];
-        for (let i = 0; i < 4; i++) {
-          const a = q[i], b = q[(i + 1) % 4];
-          if (a[2] > 0) poly.push([a[0] * step, a[1] * step, 0]);
-          if ((a[2] > 0) !== (b[2] > 0)) {
-            const t = a[2] / (a[2] - b[2]);
-            poly.push([(a[0] + (b[0] - a[0]) * t) * step, (a[1] + (b[1] - a[1]) * t) * step, a[2] > 0 ? 1 : 2]);
-          }
-        }
-        for (let i = 1; i < poly.length - 1; i++) faces.push(poly[0], poly[i], poly[i + 1]);
-        poly.forEach((a, i) => { const b = poly[(i + 1) % poly.length]; if (a[2] === 1 && b[2] === 2) edges.push([a, b]); });
-      }
-      return { faces, edges };
-    }
-    const geometry = (pos, col, nor) => {
-      const g = new T.BufferGeometry();
-      g.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
-      g.setAttribute("color", new T.Float32BufferAttribute(col, 3));
-      if (nor) g.setAttribute("normal", new T.Float32BufferAttribute(nor, 3)); else g.computeVertexNormals();
-      return g;
-    };
-    const levels = cells.map(c => c[2] || 0).sort((a, b) => a - b), topY = Math.max(levels[Math.floor(levels.length * 0.9)], 1);
-    function top(part, lift, paint) {
-      const pos = [], col = [], nor = [];
-      for (const [c, r] of part.faces) {
-        const h = sample(high, c, r);
-        pos.push(toX(c), h + lift, toZ(r));
-        const dx = sample(high, c + 0.5, r) - sample(high, c - 0.5, r), dz = sample(high, c, r - 0.5) - sample(high, c, r + 0.5);
-        const len = Math.hypot(dx, 1, dz);
-        nor.push(-dx / len, 1 / len, -dz / len);
-        col.push(...paint(c, r, h));
-      }
-      return geometry(pos, col, nor);
-    }
-    function sides(part, from, to, low, up) { // vertical faces along the outline
-      const pos = [], col = [];
-      for (const [a, b] of part.edges) {
-        const ha = sample(high, a[0], a[1]), hb = sample(high, b[0], b[1]);
-        const A0 = [toX(a[0]), from(ha), toZ(a[1])], A1 = [A0[0], to(ha), A0[2]], B0 = [toX(b[0]), from(hb), toZ(b[1])], B1 = [B0[0], to(hb), B0[2]];
-        pos.push(...A0, ...B0, ...B1, ...A0, ...B1, ...A1);
-        col.push(...low, ...low, ...up, ...low, ...up, ...up);
-      }
-      return geometry(pos, col);
-    }
-    model = new T.Group();
-    const add = (g, material, cast, receive) => { const m = new T.Mesh(g, material); m.castShadow = cast; m.receiveShadow = receive; model.add(m); return m; };
-    const floor = cut(v => v - inside + 0.05), wall = cut(v => Math.min(v - rimEdge, inside - v)), whole = cut(v => v - rimEdge);
-    const surface = surfaceMaterial();
-    add(top(floor, 0, (c, r, h) => {
-      const near = Math.min(1, Math.max(0, (sample(shade, c, r) - 0.42) / 0.5)), t = Math.max(0, Math.min(1, h / topY)), k = 0.62 + 0.38 * near;
-      return [(0.05 + 0.10 * t * t) * k, (0.128 + 0.12 * t) * k, (0.19 + 0.12 * t) * k];
-    }), surface, false, true);
-    const wallHeight = 1.5, solid = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.55, side: T.DoubleSide });
-    add(top(wall, wallHeight, () => [0.17, 0.33, 0.42]), solid, true, true);
-    add(sides(wall, h => h - 0.05, h => h + wallHeight, [0.02, 0.05, 0.07], [0.08, 0.16, 0.205]), solid, true, true);
-    add(sides(whole, () => base, h => h + 0.02, [0.012, 0.025, 0.035], [0.075, 0.13, 0.16]), solid, false, false);
-    const line = []; // thin light on top of the wall
-    for (const [a, b] of whole.edges) for (const p of [a, b]) line.push(toX(p[0]), sample(high, p[0], p[1]) + wallHeight + 0.03, toZ(p[1]));
-    const lg = new T.BufferGeometry();
-    lg.setAttribute("position", new T.Float32BufferAttribute(line, 3));
-    model.add(new T.LineSegments(lg, new T.LineBasicMaterial({ color: new T.Color(0.16, 0.72, 1.05) })));
-    // the table it stands on
-    const size = Math.max(W, D);
-    box = { cx: toX(W / 2 - 0.5), cz: toZ(D / 2 - 0.5), w: W - 2 * pad, d: D - 2 * pad, size };
-    const table = new T.Mesh(new T.CircleGeometry(size * 2.4, 96).rotateX(-Math.PI / 2), new T.ShaderMaterial({
-      transparent: true, depthWrite: false, uniforms: { r: { value: size } },
-      vertexShader: "varying vec2 p; void main(){ p = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }",
-      fragmentShader: `varying vec2 p; uniform float r;
-        float ln(float v, float e){ float d = abs(fract(v/e-.5)-.5)*e; return 1.-smoothstep(0., fwidth(v)*1.3, d); }
-        void main(){ float d = length(p)/r; float g = max(ln(p.x,10.), ln(p.y,10.));
-          float a = exp(-d*d*2.1); gl_FragColor = vec4(mix(vec3(.018,.05,.07), vec3(.06,.17,.22), g*.55), a); }` }));
-    table.position.set(box.cx, base, box.cz);
-    model.add(table);
-    scene.add(model);
-    sun.target.position.set(box.cx, 0, box.cz);
-    sun.position.set(box.cx - size * 0.5, size * 1.05, box.cz - size * 0.34);
-    rim.target.position.copy(sun.target.position);
-    rim.position.set(box.cx + size, size * 0.35, box.cz + size * 0.7);
-    const s = size * 0.72;
-    Object.assign(sun.shadow.camera, { left: -s, right: s, top: s, bottom: -s, near: 1, far: size * 2.6 });
-    sun.shadow.camera.updateProjectionMatrix();
-    renderer.shadowMap.needsUpdate = true;
-    fly("home", calm ? 0 : 1500, true);
+    if (arena) { scene.remove(arena.group); arena.dispose(); }
+    arena = null;
+    if (!cells.length) { wake(); return; }
+    wearSky(name);
+    arena = buildArena(cells, look, kit);
+    box = arena.box;
+    scene.add(arena.group);
+    arena.setWalls(level = 1.9);
+    sky.shadowOf(box.cx, box.cz, box.size * 0.62);
+    lightOn(box.cx, 0, box.cz, box.size * 0.74);
+    placeDust();
+    fly("home", calm ? 0 : 2300, true);
     queueMicrotask(wake);
   }
 
-  // ---- marks
+  // ---- shapes used by the marks
   const place = (x, y, lift = 0) => { const X = y / 100, Z = -x / 100; return new T.Vector3(X, heightAt(X, Z) + lift, Z); };
-  const sky = new T.Color(0.05, 0.62, 1.25), hot = new T.Color(1.9, 0.2, 0.12), amber = new T.Color(1.35, 0.58, 0.07), pale = new T.Color(0.42, 0.56, 0.62);
+  const blue = new T.Color(0.08, 0.72, 1.5), hot = new T.Color(2.1, 0.22, 0.12), amber = new T.Color(1.7, 0.72, 0.10), pale = new T.Color(0.62, 0.78, 0.86);
   const glow = (extra = {}) => new T.MeshBasicMaterial({ transparent: true, blending: T.AdditiveBlending, depthWrite: false, toneMapped: true, fog: false, ...extra });
-
   const fan = new T.BufferGeometry(); // a beam lying on the floor, pointing along +x
   { const pos = [], col = [], n = 10, w = 0.34;
     for (let i = 0; i < n; i++) {
@@ -260,211 +124,300 @@ function createWorld(stage) {
     fan.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
     fan.setAttribute("color", new T.Float32BufferAttribute(col, 3)); }
   const bare = g => { g = g.index ? g.toNonIndexed() : g; g.deleteAttribute("uv"); return g; };
-  const pawn = T.mergeGeometries([ // a simple playing piece holding something forward
+  const pawn = T.mergeGeometries([ // a simple playing piece holding something forward, for screens with hundreds of marks
     bare(new T.CapsuleGeometry(0.3, 0.62, 4, 12).translate(0, 0.95, 0)), bare(new T.CylinderGeometry(0.2, 0.42, 0.62, 12).translate(0, 0.31, 0)),
     bare(new T.SphereGeometry(0.23, 14, 10).translate(0, 1.82, 0)), bare(new T.BoxGeometry(0.85, 0.11, 0.11).translate(0.48, 1.24, 0.17))]);
   const pin = T.mergeGeometries([bare(new T.CylinderGeometry(0.045, 0.045, 1.5, 6).translate(0, 0.75, 0)), bare(new T.SphereGeometry(0.27, 14, 10).translate(0, 1.62, 0))]);
   const cross = T.mergeGeometries([bare(new T.BoxGeometry(2, 0.2, 0.38).rotateY(Math.PI / 4)), bare(new T.BoxGeometry(2, 0.2, 0.38).rotateY(-Math.PI / 4))]);
-  const ringShape = new T.RingGeometry(0.5, 0.74, 28).rotateX(-Math.PI / 2);
-  const beamShape = new T.BoxGeometry(1, 1, 1).translate(0.5, 0, 0);
-  const hex = new T.CylinderGeometry(1, 1, 1, 6).translate(0, 0.5, 0);
+  const ringShape = new T.RingGeometry(0.5, 0.74, 40).rotateX(-Math.PI / 2), beamShape = new T.BoxGeometry(1, 1, 1).translate(0.5, 0, 0), hex = new T.CylinderGeometry(1, 1, 1, 6).translate(0, 0.5, 0);
 
-  // Original playing pieces, one shape per role. They are not the game's agents.
-  const figures = new Map();
-  function paint(g, color) {
-    g = g.index ? g.toNonIndexed() : g;
-    g.deleteAttribute("uv");
-    const c = new T.Color(color), n = g.attributes.position.count, a = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i * 3);
-    g.setAttribute("color", new T.Float32BufferAttribute(a, 3));
-    return g;
-  }
-  function figureShape(role, color) { // faces along +x
-    const key = role + color;
-    if (figures.has(key)) return figures.get(key);
-    const dark = 0x1b262d, cloth = 0x3d4f58, armour = 0x5d717b, V = (x, y, z) => new T.Vector3(x, y, z);
-    const b = (w, h, d, x, y, z, c, tilt = 0, yaw = 0) => paint(new T.BoxGeometry(w, h, d).rotateZ(tilt).rotateY(yaw).translate(x, y, z), c);
-    const ball = (r, x, y, z, c, flat = 1) => paint(new T.SphereGeometry(r, 18, 12).scale(1, flat, 1).translate(x, y, z), c);
-    const limb = (a, z, thick, thin, c, sides = 10) => { // a tapered part from one point to another
-      const way = z.clone().sub(a), m = new T.Matrix4().compose(a.clone().lerp(z, 0.5), new T.Quaternion().setFromUnitVectors(V(0, 1, 0), way.clone().normalize()), V(1, 1, 1));
-      return paint(new T.CylinderGeometry(thin, thick, way.length(), sides).applyMatrix4(m), c);
-    };
-    const leg = (z, front) => [limb(V(0, 0.92, z * 0.8), V(front + 0.1, 0.5, z), 0.125, 0.09, cloth), limb(V(front + 0.1, 0.5, z), V(front, 0.1, z), 0.09, 0.062, dark),
-      b(0.1, 0.16, 0.13, front + 0.16, 0.5, z, armour, 0.15), b(0.31, 0.11, 0.13, front + 0.06, 0.055, z, dark), b(0.09, 0.05, 0.135, front + 0.17, 0.13, z, color, -0.3)];
-    const arm = (z, elbow, hand) => [ball(0.105, 0, 1.44, z, cloth), limb(V(0, 1.44, z), elbow, 0.082, 0.064, cloth), limb(elbow, hand, 0.068, 0.05, dark), ball(0.058, hand.x, hand.y, hand.z, armour)];
-    const parts = [
-      ...leg(0.14, 0.12), ...leg(-0.14, -0.14),
-      limb(V(-0.01, 0.86, 0), V(0, 1.06, 0), 0.19, 0.16, dark), limb(V(0, 1.04, 0), V(0, 1.5, 0), 0.165, 0.25, cloth), b(0.34, 0.055, 0.4, 0, 0.98, 0, armour),
-      b(0.12, 0.3, 0.34, 0.17, 1.31, 0, armour, -0.08), b(0.03, 0.2, 0.07, 0.24, 1.33, 0, color, -0.08), b(0.14, 0.36, 0.32, -0.19, 1.3, 0, armour), b(0.03, 0.22, 0.05, -0.27, 1.3, 0, color),
-      ...arm(-0.27, V(0.12, 1.14, -0.31), V(0.34, 1.25, -0.02)), ...arm(0.27, V(0.24, 1.17, 0.3), V(0.62, 1.28, 0.05)),
-      limb(V(0, 1.48, 0), V(0.02, 1.6, 0), 0.075, 0.07, dark), ball(0.135, 0.03, 1.7, 0, cloth, 1.12), b(0.1, 0.075, 0.215, 0.12, 1.71, 0, color), b(0.13, 0.08, 0.16, 0.09, 1.61, 0, dark),
-      b(0.26, 0.11, 0.055, 0.22, 1.32, -0.02, dark, 0.12), b(0.42, 0.075, 0.055, 0.54, 1.33, 0.02, armour), limb(V(0.7, 1.34, 0.03), V(1.02, 1.34, 0.05), 0.018, 0.018, dark), b(0.06, 0.17, 0.04, 0.46, 1.21, 0.01, dark, 0.2), b(0.13, 0.05, 0.035, 0.48, 1.41, 0.01, dark), b(0.18, 0.02, 0.06, 0.58, 1.33, 0.021, color)];
-    if (role === "Duelist") parts.push( // swept fins and a crest
-      b(0.5, 0.035, 0.13, -0.36, 1.6, 0.21, color, -0.6, 0.35), b(0.5, 0.035, 0.13, -0.36, 1.6, -0.21, color, -0.6, -0.35), b(0.36, 0.03, 0.1, -0.33, 1.28, 0.24, armour, -0.35, 0.35), b(0.36, 0.03, 0.1, -0.33, 1.28, -0.24, armour, -0.35, -0.35), b(0.24, 0.09, 0.03, -0.05, 1.87, 0, color, -0.35));
-    if (role === "Initiator") parts.push( // radio pack with a dish
-      b(0.2, 0.44, 0.34, -0.33, 1.32, 0, dark), limb(V(-0.36, 1.5, 0.12), V(-0.42, 2.15, 0.12), 0.013, 0.008, armour), ball(0.03, -0.42, 2.16, 0.12, color), limb(V(-0.36, 1.6, -0.11), V(-0.28, 1.72, -0.11), 0.03, 0.14, color, 16), ball(0.075, 0.03, 1.72, 0.14, armour), b(0.03, 0.05, 0.2, -0.44, 1.38, 0, color));
-    if (role === "Controller") parts.push( // hood, long coat and two drifting orbs
-      paint(new T.CylinderGeometry(0.2, 0.4, 0.82, 16, 1, true, Math.PI * 0.62, Math.PI * 1.76).translate(-0.03, 0.72, 0), cloth), paint(new T.TorusGeometry(0.4, 0.014, 6, 28).rotateX(Math.PI / 2).translate(-0.03, 0.32, 0), color),
-      paint(new T.SphereGeometry(0.19, 18, 12, Math.PI * 1.25, Math.PI * 1.5, 0, Math.PI * 0.72).rotateY(Math.PI * 0.5).translate(-0.01, 1.71, 0), armour), ball(0.075, 0.05, 1.98, 0.36, color), ball(0.055, -0.16, 2.12, -0.32, color));
-    if (role === "Sentinel") parts.push( // heavy shoulders and a shield on the back
-      b(0.26, 0.09, 0.2, 0, 1.55, 0.31, armour, 0, 0), b(0.26, 0.09, 0.2, 0, 1.55, -0.31, armour), b(0.27, 0.025, 0.21, 0, 1.6, 0.31, color), b(0.27, 0.025, 0.21, 0, 1.6, -0.31, color),
-      paint(new T.CylinderGeometry(0.36, 0.36, 0.05, 6).rotateZ(Math.PI / 2).translate(-0.35, 1.2, 0), dark), paint(new T.TorusGeometry(0.27, 0.018, 6, 6).rotateY(Math.PI / 2).translate(-0.39, 1.2, 0), color));
-    const shape = T.mergeGeometries(parts);
-    figures.set(key, shape);
-    return shape;
-  }
-  const skin = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.25, side: T.DoubleSide, envMapIntensity: 2.4 });
-  skin.onBeforeCompile = sh => { // the coloured parts give off a little light
-    sh.fragmentShader = sh.fragmentShader.replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\nfloat bright = max(vColor.r, max(vColor.g, vColor.b)); totalEmissiveRadiance += vColor.rgb * smoothstep(.45, .8, bright) * .6;");
-  };
-  const FIGURE = 3; // figures are drawn three times life size, or nobody would see them
-  let size = FIGURE; // and closer to life size when the camera is near
-  function figure(role, color) {
-    const m = new T.Mesh(figureShape(role, color), skin);
-    m.castShadow = true;
-    m.scale.setScalar(FIGURE);
-    return m;
-  }
-
-  // ---- a real round: ten players who move
-  let cast = new Map(), stageGroup = new T.Group();
+  // ---- people
+  const FIGURE = 3; // drawn three times life size from far away, or nobody would see them
+  let size = FIGURE, cast = new Map(), standing = [], stageGroup = new T.Group(), rate = 0;
   scene.add(stageGroup);
   function actors(list) {
     labels.querySelectorAll(".name").forEach(t => t.remove());
-    stageGroup.children.filter(m => m.userData.ring).forEach(m => { m.geometry.dispose(); m.material.dispose(); });
+    for (const a of cast.values()) FigureKit.dispose(a.f);
+    stageGroup.children.forEach(m => { if (m.userData.ring) { m.geometry.dispose(); m.material.dispose(); } });
     scene.remove(stageGroup);
     scene.add(stageGroup = new T.Group());
+    sparks = [];
+    beacon = null;
     cast = new Map(list.map(p => {
-      const body = figure(p.role, p.color), tag = document.createElement("div");
-      const ring = new T.Mesh(new T.RingGeometry(1.25, 1.55, 40).rotateX(-Math.PI / 2), glow({ color: new T.Color(p.color).multiplyScalar(1.4), side: T.DoubleSide }));
+      const f = FigureKit.create(p.role, p.color, FigureKit.suitOf(p.name)), tag = document.createElement("div");
+      const ring = new T.Mesh(new T.RingGeometry(0.40, 0.50, 48).rotateX(-Math.PI / 2), glow({ color: new T.Color(p.color).multiplyScalar(2.2), side: T.DoubleSide }));
       ring.userData.ring = true;
       tag.className = "name";
       tag.style.setProperty("--team", "#" + new T.Color(p.color).getHexString());
       tag.textContent = p.name;
       labels.append(tag);
-      stageGroup.add(body, ring);
-      return [p.id, { body, ring, tag, at: new T.Vector3(), way: 0, down: false }];
+      stageGroup.add(f.root, ring);
+      return [p.id, { f, ring, tag, color: new T.Color(p.color), at: new T.Vector3(), way: null, s: {} }];
     }));
   }
-  function moveActors(list) { // [{ id, x, y, way: angle or null, down }]
+  /* list: [{ id, x, y, way: angle or null, speed, aim, shot, cast, dead, hit }], times in seconds since, hit = the angle the shot travelled
+     pace: how fast time runs, 0 when paused */
+  function moveActors(list, pace = 0) {
+    rate = pace;
     for (const p of list) {
       const a = cast.get(p.id);
       if (!a) continue;
-      const to = place(p.x, p.y), gone = Math.hypot(to.x - a.at.x, to.z - a.at.z);
-      if (p.way !== null) a.way = p.way; else if (gone > 0.02 && gone < 4) a.way = Math.atan2(-(to.z - a.at.z), to.x - a.at.x);
+      const to = place(p.x, p.y), jump = a.way === null || a.at.distanceTo(to) > 5;
+      if (p.way !== null) a.turn = p.way;
       a.at.copy(to);
-      a.down = p.down;
-      a.body.position.copy(to);
-      let turnBy = a.way - a.body.rotation.y;
-      turnBy = Math.atan2(Math.sin(turnBy), Math.cos(turnBy));
-      a.body.rotation.y += gone > 4 ? turnBy : turnBy * 0.25;
-      a.body.rotation.z = p.down ? Math.PI / 2 : 0;
-      a.body.position.y += p.down ? 0.2 * size : gone > 0.01 ? Math.abs(Math.sin(performance.now() / 110)) * 0.22 : 0;
-      a.body.visible = !p.down || p.fresh;
-      a.ring.position.copy(to); a.ring.position.y += 0.18;
-      a.ring.visible = !p.down;
-      a.tag.classList.toggle("down", p.down);
+      if (jump) a.way = a.turn ?? 0;
+      a.s = { speed: p.speed, aim: p.aim, shot: p.shot, cast: p.cast, dead: p.dead, push: p.hit === undefined ? 0 : p.hit - a.way - Math.PI };
+      a.tag.classList.toggle("down", p.dead !== undefined);
+      a.ring.visible = p.dead === undefined;
     }
     renderer.shadowMap.needsUpdate = true;
     wake();
   }
-
-  // Short-lived light: shots, hits and abilities
-  let sparks = [];
-  function spark(kind, from, to, seconds) {
-    const a = place(from.x, from.y, 1.34 * size), color = kind === "shot" ? new T.Color(3.4, 2.1, 0.9) : kind === "hit" ? new T.Color(3, 0.45, 0.3) : sky.clone().multiplyScalar(1.3);
-    let m;
-    if (kind === "shot") {
-      const b = place(to.x, to.y, 1.25 * size), dir = b.clone().sub(a);
-      m = new T.Mesh(beamShape, glow({ color }));
-      m.position.copy(a); m.scale.set(dir.length(), 0.1, 0.1);
-      m.quaternion.setFromUnitVectors(new T.Vector3(1, 0, 0), dir.normalize());
-    } else {
-      m = new T.Mesh(ringShape, glow({ color, side: T.DoubleSide }));
-      m.position.copy(place(from.x, from.y, 0.3));
+  function animate(dt) {
+    size = filming ? 1.12 : 1.5 + (FIGURE - 1.5) * Math.max(0, Math.min(1, (camera.position.distanceTo(controls.target) - 22) / 55));
+    for (const a of cast.values()) {
+      if (a.way === null) continue;
+      const by = Math.atan2(Math.sin((a.turn ?? 0) - a.way), Math.cos((a.turn ?? 0) - a.way));
+      if (a.s.dead === undefined) a.way += by * (1 - Math.exp(-dt * 11));
+      a.f.root.position.copy(a.at);
+      a.f.root.rotation.y = a.way;
+      a.f.root.scale.setScalar(size * a.f.scale);
+      a.ring.position.copy(a.at); a.ring.position.y += 0.10; a.ring.scale.setScalar(size * 1.15);
+      FigureKit.pose(a.f, dt * rate, { ...a.s, real: dt });
     }
-    m.userData = { kind, color: color.clone(), life: 1, seconds };
-    stageGroup.add(m);
-    sparks.push(m);
+    for (const f of standing) { f.root.scale.setScalar(FIGURE); FigureKit.pose(f, dt, { aim: f.watching ? 1 : 0 }); }
+    if (cast.size || standing.length) renderer.shadowMap.needsUpdate = true;
+  }
+
+  // ---- short-lived light: shots, hits, abilities and drifting dust
+  const MANY = 900, grains = { pos: new Float32Array(MANY * 3), vel: new Float32Array(MANY * 3), col: new Float32Array(MANY * 3), life: new Float32Array(MANY), big: new Float32Array(MANY), next: 0 };
+  const cloud = new T.BufferGeometry();
+  cloud.setAttribute("position", new T.BufferAttribute(grains.pos, 3)); cloud.setAttribute("color", new T.BufferAttribute(grains.col, 3)); cloud.setAttribute("life", new T.BufferAttribute(grains.life, 1)); cloud.setAttribute("big", new T.BufferAttribute(grains.big, 1));
+  const points = new T.Points(cloud, new T.ShaderMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending, uniforms: { tall: { value: 800 } },
+    vertexShader: "attribute vec3 color; attribute float life, big; uniform float tall; varying vec3 c; varying float l; void main() { c = color; l = life; vec4 p = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * p; gl_PointSize = l <= 0. ? 0. : max(1., big * projectionMatrix[1][1] * tall / -p.z); }",
+    fragmentShader: "varying vec3 c; varying float l; void main() { float d = length(gl_PointCoord - .5); gl_FragColor = vec4(c * smoothstep(.5, .0, d) * min(1., l * 2.), 1.); }" }));
+  points.frustumCulled = false;
+  scene.add(points);
+  let busy = 0;
+  function burst(at, n, color, speed, big, life, dir = null) {
+    for (let i = 0; i < n; i++) {
+      const k = grains.next = (grains.next + 1) % MANY, u = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, s = Math.sqrt(1 - u * u), v = speed * (0.3 + Math.random());
+      grains.pos.set([at.x, at.y, at.z], k * 3);
+      grains.vel.set([s * Math.cos(a) * v + (dir ? dir.x * speed * 1.4 : 0), Math.abs(u) * v * 0.9, s * Math.sin(a) * v + (dir ? dir.z * speed * 1.4 : 0)], k * 3);
+      grains.col.set([color.r, color.g, color.b], k * 3);
+      grains.life[k] = life * (0.5 + Math.random() * 0.7); grains.big[k] = big * (0.5 + Math.random());
+    }
+    busy = Math.max(busy, life * 1.3);
+  }
+  function drift(dt) {
+    if (busy <= 0) return;
+    busy -= dt;
+    for (let k = 0; k < MANY; k++) if (grains.life[k] > 0) {
+      grains.life[k] -= dt;
+      const j = k * 3, slow = Math.exp(-dt * 2.2);
+      grains.vel[j] *= slow; grains.vel[j + 2] *= slow; grains.vel[j + 1] = grains.vel[j + 1] * slow - 4 * dt;
+      for (let i = 0; i < 3; i++) grains.pos[j + i] += grains.vel[j + i] * dt;
+    }
+    for (const n of ["position", "color", "life", "big"]) cloud.attributes[n].needsUpdate = true;
+  }
+  let dust = null; // specks floating in the sunlight
+  function placeDust() {
+    if (dust) { scene.remove(dust); dust.geometry.dispose(); dust.material.dispose(); }
+    const n = 420, p = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) p.set([box.cx + (Math.random() - 0.5) * box.size * 1.5, Math.random() * 26 - 2, box.cz + (Math.random() - 0.5) * box.size * 1.5], i * 3);
+    const g = new T.BufferGeometry();
+    g.setAttribute("position", new T.BufferAttribute(p, 3));
+    dust = new T.Points(g, new T.ShaderMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending, uniforms: { time: { value: 0 }, tall: points.material.uniforms.tall, c: { value: new T.Color(look.light).multiplyScalar(0.55) } },
+      vertexShader: "uniform float time, tall; varying float b; void main() { vec3 q = position; float k = position.x * 3.1 + position.z * 7.7; q += vec3(sin(time * .13 + k), sin(time * .19 + k * 1.7) * .7, cos(time * .11 + k * .6)) * 1.6; b = .5 + .5 * sin(time * .9 + k * 5.); vec4 p = modelViewMatrix * vec4(q, 1.); gl_Position = projectionMatrix * p; gl_PointSize = clamp(.075 * projectionMatrix[1][1] * tall / -p.z, 1., 14.); }",
+      fragmentShader: "uniform vec3 c; varying float b; void main() { gl_FragColor = vec4(c * b * smoothstep(.5, .1, length(gl_PointCoord - .5)), 1.); }" }));
+    dust.frustumCulled = false;
+    scene.add(dust);
+  }
+
+  let sparks = [], beacon = null;
+  function streak(a, b, color, seconds, kind = "shot") {
+    const m = new T.Mesh(beamShape, glow({ color: color.clone() })), dir = b.clone().sub(a);
+    m.quaternion.setFromUnitVectors(new T.Vector3(1, 0, 0), dir.clone().normalize());
+    m.userData = { kind, color: color.clone(), life: 1, seconds, a: a.clone(), dir, long: dir.length() };
+    m.scale.setScalar(0.0001);
+    stageGroup.add(m); sparks.push(m);
+  }
+  function ripple(at, color, seconds, big) {
+    const m = new T.Mesh(ringShape, glow({ color: color.clone(), side: T.DoubleSide }));
+    m.position.copy(at); m.position.y += 0.15;
+    m.userData = { kind: "ring", color: color.clone(), life: 1, seconds, big };
+    stageGroup.add(m); sparks.push(m);
+  }
+  const fire = new T.Color(6, 3.4, 1.2), blood = new T.Color(3.2, 0.5, 0.25);
+  // kind: "shot" { killer, victim, x, y, x2, y2 }, "cast" { player, x, y, ax, ay } or "blast" { x, y }
+  function spark(kind, e, slow = 1) {
+    if (kind === "shot") {
+      const k = cast.get(e.killer), from = place(e.x, e.y, 1.36 * size), to = place(e.x2, e.y2, 1.25 * size), dir = to.clone().sub(from).normalize();
+      if (k) { k.f.root.updateWorldMatrix(true, true); FigureKit.muzzle(k.f, from); }
+      streak(from, to, fire, 0.34 * slow);
+      flash.position.copy(from); flash.intensity = filming ? 16 : 520; flash.userData.fade = 13 / slow;
+      burst(from, 14, fire, 3 * size, 0.05 * size, 0.22 * slow, dir);
+      burst(to, 34, blood, 2.6 * size, 0.045 * size, 0.6 * slow, dir);
+      const v = cast.get(e.victim);
+      if (!filming) ripple(place(e.x2, e.y2), blood, 0.9 * slow, 1.5 * size);
+      if (v) burst(to, 22, v.color.clone().multiplyScalar(2.6), 1.6 * size, 0.05 * size, 1.1 * slow);
+    } else if (kind === "cast") {
+      const p = cast.get(e.player), color = p ? p.color.clone().multiplyScalar(1.8) : blue, at = place(e.x, e.y), hand = at.clone(); hand.y += 1.5 * size;
+      ripple(at, color, 1.2, 1.5 * size);
+      burst(hand, 16, color, 1.3 * size, 0.05 * size, 0.8);
+      const l = Math.hypot(e.ax || 0, e.ay || 0);
+      if (l) streak(hand, hand.clone().add(new T.Vector3(e.ay / l * 9, 0.6 * size, -e.ax / l * 9)), color, 0.75, "throw");
+    } else {
+      const at = place(e.x, e.y); at.y += 1.5;
+      burst(at, 260, fire, 26, 0.6, 1.7); burst(at, 160, new T.Color(0.6, 2.2, 3.4), 17, 0.5, 2.3);
+      for (const [c, s, b] of [[fire, 1.6, 22], [new T.Color(0.6, 2.4, 3.6), 2.2, 34]]) ripple(place(e.x, e.y), c, s, b);
+      flash.position.copy(at); flash.position.y += 4; flash.intensity = 5200; flash.userData.fade = 2.6;
+    }
     wake();
   }
   function ageSparks(dt) {
+    flash.intensity = flash.intensity < 1 ? 0 : flash.intensity * Math.exp(-dt * (flash.userData.fade || 10));
     sparks = sparks.filter(m => {
       const u = m.userData;
       u.life -= dt / u.seconds;
       if (u.life <= 0) { stageGroup.remove(m); m.material.dispose(); return false; }
-      m.material.color.copy(u.color).multiplyScalar(u.life ** 2);
-      if (u.kind === "shot") m.scale.y = m.scale.z = (0.02 + 0.05 * u.life ** 3) * size; else m.scale.setScalar(1 + (1 - u.life) * (u.kind === "hit" ? 2.4 : 1.7) * size);
+      const gone = 1 - u.life;
+      if (u.kind === "ring") { m.scale.setScalar(1 + (1 - u.life ** 3) * u.big); m.material.color.copy(u.color).multiplyScalar(u.life ** 1.6 * 0.8); }
+      else { // the bright part runs along the line, and leaves a thin trail
+        const head = Math.min(1, gone * (u.kind === "throw" ? 1.3 : 2.4)), tail = Math.max(0, gone * 1.25 - 0.25), long = Math.max(0.001, (head - tail) * u.long), thick = (u.kind === "throw" ? 0.035 : 0.022) * size * (0.35 + u.life);
+        m.position.copy(u.a).addScaledVector(u.dir, tail); m.scale.set(long, thick, thick); m.material.color.copy(u.color).multiplyScalar(u.life ** 0.8);
+      }
       return true;
     });
-    if (sparks.length) awake = performance.now() + 100;
+    if (beacon) {
+      const t = performance.now() / 1000, k = 0.6 + 0.4 * Math.sin(t * 7);
+      beacon.children[0].rotation.y = t * 1.4; beacon.children[1].material.opacity = 0.35 + k * 0.4; beacon.children[2].scale.setScalar(1 + (t * 0.9 % 1) * 5); beacon.children[2].material.opacity = 1 - t * 0.9 % 1;
+    }
+  }
+  function spike(e) { // shows where the spike is planted; null takes it away
+    if (!e) { if (beacon) { stageGroup.remove(beacon); beacon.traverse(m => { m.material?.dispose(); if (m.userData.own) m.geometry.dispose(); }); beacon = null; } return; }
+    if (beacon) return;
+    beacon = new T.Group();
+    const core = new T.Mesh(new T.CylinderGeometry(0.05, 0.42, 2.2, 5).translate(0, 1.1, 0), new T.MeshStandardMaterial({ color: 0x20262c, metalness: 0.8, roughness: 0.3, emissive: 0xff6a3a, emissiveIntensity: 1.6 }));
+    const beam = new T.Mesh(new T.CylinderGeometry(0.1, 0.5, 16, 16, 1, true).translate(0, 8, 0), glow({ color: new T.Color(2.4, 0.7, 0.25), side: T.DoubleSide })), wave = new T.Mesh(ringShape, glow({ color: hot.clone(), side: T.DoubleSide }));
+    core.userData.own = beam.userData.own = true; core.castShadow = true;
+    wave.position.y = 0.2;
+    beacon.add(core, beam, wave);
+    beacon.position.copy(place(e.x, e.y));
+    stageGroup.add(beacon);
+    wake();
   }
 
-  // The instant replay camera: over the killer's shoulder, looking at the victim
-  function killCam(from, to, time = 650) {
-    const a = place(from.x, from.y), b = place(to.x, to.y), dir = new T.Vector3(b.x - a.x, 0, b.z - a.z), far = Math.max(dir.length(), 1);
+  // ---- the replay camera: over the shooter's shoulder, along the shot, then round the victim
+  let filming = null, before = null;
+  const smooth = t => { t = Math.max(0, Math.min(1, t)); return t * t * t * (t * (t * 6 - 15) + 10); };
+  function roomy(from, dir, want) { // the longest step that stays off the walls
+    let ok = 0;
+    for (let d = 0.2; d <= want; d += 0.2) { if (arena && arena.room(from.x + dir.x * d, from.z + dir.z * d) < 0.45) break; ok = d; }
+    return ok;
+  }
+  function film(kill, u) { // u: seconds before (-) or after (+) the shot
+    const a = place(kill.x, kill.y), b = place(kill.x2, kill.y2), dir = new T.Vector3(b.x - a.x, 0, b.z - a.z), far = Math.max(dir.length(), 0.5);
     dir.normalize();
-    const target = a.clone().lerp(b, Math.min(0.55, 10 / far)); target.y += 1.6;
-    const eye = a.clone().addScaledVector(dir, -7).add(new T.Vector3(-dir.z * 2.6, 4.6, dir.x * 2.6)), v = eye.sub(target), radius = v.length();
-    const end = { target, radius, polar: Math.acos(v.y / radius), angle: Math.atan2(v.x, v.z) }, start = now();
-    while (end.angle - start.angle > Math.PI) start.angle += 2 * Math.PI;
-    while (end.angle - start.angle < -Math.PI) start.angle -= 2 * Math.PI;
-    flight = { start, end, began: performance.now(), time: calm ? 0 : time };
+    if (!filming) { before = now(); filming = { at: new T.Vector3(), to: new T.Vector3() }; grade.uniforms.cut.value = calm ? 0 : 1; flight = null; corners.updateGtaoMaterial({ radius: 0.7 }); lightOn((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2, Math.max(16, far * 0.62 + 9)); document.body.classList.add("filming"); }
+    const right = new T.Vector3(-dir.z, 0, dir.x), clear = sees(a.x, a.z, b.x, b.z);
+    const back = roomy(a, dir.clone().negate(), 3.3), aside = roomy(a, right, 0.85), eye0 = a.clone().addScaledVector(dir, -Math.max(back, 0.9)).addScaledVector(right, aside);
+    eye0.y += 2.0 + (back < 2 ? (2 - back) * 0.9 : 0) + 0.10 * Math.max(0, -u);
+    const look0 = a.clone().lerp(b, Math.min(1, 7 / far)); look0.y += 1.35;
+    const around = v => dir.clone().multiplyScalar(-Math.cos(v)).addScaledVector(right, Math.sin(v));
+    if (filming.side === undefined) { // the roomiest angle on the victim, so no wall gets in the way
+      let best = -1;
+      for (const v of [0.6, -0.6, 1.1, -1.1, 0.2, 1.7, -1.7, 2.3, -2.3]) { const r = Math.min(roomy(b, around(v), 4.6), roomy(b, around(v + Math.sign(v) * 0.5), 4.6)) - Math.abs(v) * 0.25; if (r > best) { best = r; filming.side = v; } }
+    }
+    const turn = filming.side + Math.sign(filming.side) * Math.max(0, u - 0.4) * 0.30, away = around(turn), step = Math.max(1.6, roomy(b, away, 4.3)), eye1 = b.clone().addScaledVector(away, step);
+    eye1.y += 1.5 + (step < 3 ? (3 - step) * 0.7 : 0);
+    const look1 = b.clone(); look1.y += 1.0 - 0.45 * smooth((u - 0.3) / 0.8);
+    const e = calm ? (u > 0.1 ? 1 : 0) : smooth((u + 0.02) / Math.min(0.62, 0.34 + far * 0.009)), over = clear ? 0.4 : 5.5;
+    filming.at.lerpVectors(eye0, eye1, e); filming.at.y += Math.sin(e * Math.PI) * over;
+    filming.to.lerpVectors(look0, look1, smooth((u + 0.10) / 0.5));
+    if (u > 0 && u < 0.25 && !calm) filming.at.addScaledVector(right, Math.sin(u * 90) * 0.035 * (1 - u * 4));
+    wake();
+  }
+  function endFilm() {
+    if (!filming) return;
+    filming = null;
+    document.body.classList.remove("filming");
+    camera.fov = FOV; camera.near = 1; camera.far = 900; frameView();
+    corners.updateGtaoMaterial({ radius: 2.2 });
+    if (before) setCamera(before);
+    grade.uniforms.cut.value = calm ? 0 : 0.7;
+    lightOn(box.cx, 0, box.cz, box.size * 0.74);
     wake();
   }
 
   // ---- blind spots: what can and can't be seen from one place on the floor
-  const REACH = 38;
+  const REACH = 38, HALF = 0.5;
   function sees(ax, az, bx, bz) {
     const n = Math.ceil(Math.hypot(bx - ax, bz - az) * 2.5);
     for (let i = 1; i < n; i++) if (!openAt(ax + (bx - ax) * i / n, az + (bz - az) * i / n)) return false;
     return true;
   }
-  let shade = new T.Group();
+  let shade = new T.Group(), ghosts = [], reveal = null;
   scene.add(shade);
-  function clearBlind() { shade.traverse(m => { m.geometry?.dispose(); m.material?.dispose(); }); scene.remove(shade); scene.add(shade = new T.Group()); wake(); }
+  function clearBlind() {
+    ghosts.forEach(FigureKit.dispose);
+    ghosts = []; reveal = null; wantDim = marks?.points.some(p => p.kind !== "stand") ? 1 : 0;
+    shade.traverse(m => { if (!m.isSkinnedMesh) { m.geometry?.dispose(); m.material?.dispose(); } });
+    scene.remove(shade); scene.add(shade = new T.Group()); wake();
+  }
   function blind(x, y) {
     clearBlind();
-    const X = y / 100, Z = -x / 100, lit = [], hidden = [], key = (a, b) => a + "," + b;
-    for (let cx = Math.floor(-Z - REACH); cx <= -Z + REACH; cx++) for (let cy = Math.floor(X - REACH); cy <= X + REACH; cy++) {
-      const px = cy + 0.5, pz = -(cx + 0.5), d = Math.hypot(px - X, pz - Z);
-      if (d <= REACH && openAt(px, pz)) (sees(X, Z, px, pz) ? lit : hidden).push([cx, cy, d]);
+    const X = y / 100, Z = -x / 100, seen = new Map(), key = (i, j) => i * 4096 + j, pos = [], tint = [], n = REACH / HALF;
+    let lit = 0, dark = 0;
+    const hidden = [];
+    for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
+      const px = X + i * HALF, pz = Z + j * HALF, d = Math.hypot(px - X, pz - Z);
+      if (d > REACH || !openAt(px, pz)) continue;
+      const ok = sees(X, Z, px, pz);
+      seen.set(key(i + n, j + n), ok);
+      if (ok) lit++; else { dark++; hidden.push([i, j, d, px, pz]); }
+      const a = px - HALF / 2, b = pz - HALF / 2, h = (p, q) => heightAt(p, q) + 0.09, c = a + HALF, e = b + HALF;
+      pos.push(a, h(a, b), b, a, h(a, e), e, c, h(c, e), e, a, h(a, b), b, c, h(c, e), e, c, h(c, b), b);
+      for (let k = 0; k < 6; k++) tint.push(ok ? 1 : 0, d);
     }
-    // hiding places: hidden floor right next to floor you can see, close enough to hurt
-    const litSet = new Set(lit.map(c => key(c[0], c[1]))), edge = hidden.filter(([a, b, d]) => d <= 26 && d > 2 && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([p, q]) => litSet.has(key(a + p, b + q))));
-    const spots = [];
-    for (const c of edge.sort((p, q) => p[2] - q[2])) if (!spots.some(o => Math.hypot(o[0] - c[0], o[1] - c[1]) < 6)) spots.push(c);
-    const carpet = (cells, color, power) => {
-      if (!cells.length) return;
-      const pos = [], col = [];
-      for (const [cx, cy, d] of cells) {
-        const a = cy, b = -cx, h = heightAt(cy + 0.5, -(cx + 0.5)) + 0.22, k = power * (1 - 0.6 * d / REACH);
-        pos.push(a, h, b, a + 1, h, b - 1, a, h, b - 1, a, h, b, a + 1, h, b, a + 1, h, b - 1);
-        for (let i = 0; i < 6; i++) col.push(color.r * k, color.g * k, color.b * k);
-      }
-      const g = new T.BufferGeometry();
-      g.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
-      g.setAttribute("color", new T.Float32BufferAttribute(col, 3));
-      shade.add(new T.Mesh(g, glow({ vertexColors: true, side: T.DoubleSide, opacity: 0.6 })));
-    };
-    carpet(lit, new T.Color(0x1478c8), 0.75); carpet(hidden, new T.Color(0xff2a1c), 0.85);
-    for (const [cx, cy] of spots.slice(0, 8)) {
-      const m = new T.Mesh(hex, glow({ color: hot.clone(), opacity: 0.4 }));
-      m.position.set(cy + 0.5, heightAt(cy + 0.5, -(cx + 0.5)), -(cx + 0.5)); m.scale.set(1.1, 5, 1.1);
-      shade.add(m);
-    }
-    const eye = new T.Mesh(new T.RingGeometry(0.9, 1.5, 40).rotateX(-Math.PI / 2), glow({ color: amber.clone().multiplyScalar(1.6), side: T.DoubleSide, depthTest: false }));
-    eye.position.copy(place(x, y, 0.4));
+    // hiding places: hidden floor right beside floor you can see, close enough to hurt
+    const edge = hidden.filter(([i, j, d]) => d <= 26 && d > 2 && [[2, 0], [-2, 0], [0, 2], [0, -2]].some(([p, q]) => seen.get(key(i + p + n, j + q + n)))), spots = [];
+    for (const c of edge.sort((p, q) => p[2] - q[2])) if (spots.length < 8 && !spots.some(o => Math.hypot(o[3] - c[3], o[4] - c[4]) < 6) && arena.room(c[3], c[4]) > 0.4) spots.push(c);
+    const g = new T.BufferGeometry();
+    g.setAttribute("position", new T.Float32BufferAttribute(pos, 3)); g.setAttribute("tint", new T.Float32BufferAttribute(tint, 2));
+    const carpet = new T.Mesh(g, new T.ShaderMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, uniforms: { grow: { value: calm ? 99 : 0 }, time: { value: 0 } },
+      vertexShader: "attribute vec2 tint; varying vec2 t; varying vec3 p; void main() { t = tint; p = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }",
+      fragmentShader: `varying vec2 t; varying vec3 p; uniform float grow, time; void main() {
+        float on = smoothstep(grow, grow - 2., t.y), wave = smoothstep(1.6, 0., abs(t.y - grow)) * step(grow, 60.), far = 1. - .55 * t.y / ${REACH}.;
+        float lines = smoothstep(.86, .97, fract((p.x + p.z) * .9 + time * .25)); vec3 see = vec3(.06, .52, .95), not = vec3(1., .10, .07);
+        vec3 c = mix(not * (1. + lines * .8), see, t.x); gl_FragColor = vec4(c + wave * 2.5, on * far * mix(.46 + lines * .22, .40, t.x) + wave * .5); }` }));
+    shade.add(carpet);
+    reveal = carpet.material.uniforms;
+    ghosts = spots.map(c => { // somebody could be standing here
+      const f = FigureKit.create("Duelist", 0xff3a24, 0);
+      f.mesh.material.dispose();
+      f.mesh.material = new T.MeshBasicMaterial({ color: new T.Color(1.5, 0.16, 0.10), transparent: true, opacity: 0.0, depthWrite: true });
+      f.mesh.material.userData = { gone: { value: 0 } };
+      f.mesh.castShadow = false;
+      f.root.position.set(c[3], heightAt(c[3], c[4]), c[4]);
+      f.root.rotation.y = Math.atan2(c[4] - Z, X - c[3]);
+      f.far = c[2];
+      shade.add(f.root);
+      return f;
+    });
+    const eye = new T.Mesh(new T.RingGeometry(0.9, 1.25, 56).rotateX(-Math.PI / 2), glow({ color: amber.clone().multiplyScalar(1.6), side: T.DoubleSide, depthTest: false }));
+    eye.position.copy(place(x, y, 0.3));
     shade.add(eye);
+    wantDim = 0.85;
     wake();
-    return { seen: lit.length, hidden: hidden.length, reach: REACH, spots: spots.slice(0, 8).map(([a, b, d]) => ({ x: a * 100 + 50, y: b * 100 + 50, metres: Math.round(d) })) };
+    return { seen: lit, hidden: dark, reach: REACH, spots: spots.map(c => ({ x: -c[4] * 100, y: c[3] * 100, metres: Math.round(c[2]) })) };
   }
   // where a click lands on the floor, in game units; null when it misses
+  const ray = new T.Vector3();
   function floorAt(e) {
-    const r = canvas.getBoundingClientRect(), p = new T.Vector3((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2, 0.5).unproject(camera);
-    const dir = p.sub(camera.position).normalize(), at = camera.position.clone();
-    for (let i = 0; i < 4000 && at.y > -4; i++) {
-      at.addScaledVector(dir, 0.25);
+    const r = canvas.getBoundingClientRect(), dir = ray.set((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2, 0.5).unproject(camera).sub(camera.position).normalize(), at = camera.position.clone();
+    for (let i = 0; i < 6000 && at.y > -4; i++) {
+      at.addScaledVector(dir, 0.2);
       if (at.y < 40 && openAt(at.x, at.z) && at.y <= heightAt(at.x, at.z)) return { x: -at.z * 100, y: at.x * 100 };
     }
     return null;
@@ -498,7 +451,9 @@ function createWorld(stage) {
   // marks: { points: [{x, y, ax, ay, seconds, kind, x2, y2}], spots, radius, heat, amount(point) }
   function show(next) {
     marks = next;
-    group.traverse(m => { if (m.isInstancedMesh) { m.material.dispose(); m.dispose(); } else if (m.isMesh && m.material !== skin) { m.geometry.dispose(); m.material.dispose(); } });
+    standing.forEach(FigureKit.dispose);
+    standing = [];
+    group.traverse(m => { if (m.isInstancedMesh) { m.material.dispose(); m.dispose(); } else if (m.isMesh && !m.isSkinnedMesh) { m.geometry.dispose(); m.material.dispose(); } });
     scene.remove(group);
     group = new T.Group();
     pools = {};
@@ -514,17 +469,19 @@ function createWorld(stage) {
     pool("crosses", cross, new T.MeshBasicMaterial({ fog: false }), n);
     marks.points.forEach((p, i) => {
       if (p.kind !== "stand") return;
-      const m = figure(p.role, 0x54cdf7);
-      m.position.copy(marks.at[i]);
-      m.rotation.y = Math.PI / 2 * 3;
-      group.add(m);
+      const f = FigureKit.create(p.role, 0x4fc8ff, FigureKit.suitOf(p.name || String(i)));
+      f.root.position.copy(marks.at[i]);
+      f.root.rotation.y = Math.PI / 2 * 3 + (i % 3 - 1) * 0.35;
+      group.add(f.root);
+      standing.push(f);
     });
+    wantDim = marks.points.some(p => p.kind !== "stand") ? 1 : 0;
     renderer.shadowMap.needsUpdate = true;
     if (marks.heat) buildHeat();
     labels.querySelectorAll(".tag").forEach(t => t.remove());
     labelled = marks.spots.map((s, i) => {
       const at = place(s.x, s.y), r = marks.radius / 100, g = new T.Group();
-      const ring = new T.Mesh(new T.RingGeometry(r - 0.22, r, 72).rotateX(-Math.PI / 2), glow({ color: amber.clone(), side: T.DoubleSide, depthTest: false }));
+      const ring = new T.Mesh(new T.RingGeometry(r - 0.2, r, 96).rotateX(-Math.PI / 2), glow({ color: amber.clone(), side: T.DoubleSide, depthTest: false }));
       const wallShape = new T.CylinderGeometry(r, r, 1, 72, 1, true).translate(0, 0.5, 0), shades = [];
       for (let j = 0; j < wallShape.attributes.position.count; j++) { const v = wallShape.attributes.position.getY(j) > 0.5 ? 0 : 1; shades.push(v, v, v); }
       wallShape.setAttribute("color", new T.Float32BufferAttribute(shades, 3));
@@ -586,11 +543,6 @@ function createWorld(stage) {
       const ring = new T.Mesh(new T.RingGeometry(site ? 3.6 : 3.1, site ? 4.1 : 3.4, site ? 4 : 48).rotateZ(Math.PI / 4).rotateX(-Math.PI / 2),
         glow({ color: site ? new T.Color(0.75, 0.85, 0.9) : new T.Color(0.25, 0.4, 0.46), side: T.DoubleSide }));
       ring.position.copy(at); ring.position.y += 0.3;
-      if (site) {
-        const lamp = new T.PointLight(0xffc98a, 420, 34, 1.9);
-        lamp.position.copy(at); lamp.position.y += 7;
-        signGroup.add(lamp);
-      }
       signGroup.add(ring);
       tag.className = "sign " + p.kind;
       tag.textContent = p.text;
@@ -610,13 +562,13 @@ function createWorld(stage) {
       const pop = live ? Math.min(1, (1 - v) * 14 + 0.25) : 1, turnY = Math.atan2(p.ax || 0, p.ay || 0);
       const aim = p.ax || p.ay;
       const raised = lift => new T.Vector3(at.x, at.y + lift, at.z);
-      put(fans, i, raised(0.14), turnY, (live ? 9 : many ? 3 : 4.4), 1, (live ? 9 : many ? 3 : 4.4), sky, aim ? v * (live ? 0.7 : many ? 0.1 : 0.2) : 0);
+      put(fans, i, raised(0.14), turnY, (live ? 9 : many ? 3 : 4.4), 1, (live ? 9 : many ? 3 : 4.4), blue, aim ? v * (live ? 0.7 : many ? 0.1 : 0.2) : 0);
       const isDeath = p.kind === "death", isSeen = p.kind === "seen", stands = p.kind === "stand";
       const small = many ? 0.85 : 1.35;
-      put(pins, i, at, 0, small, small, small, isSeen ? pale : sky, live || isDeath || isSeen || stands ? 0 : v);
+      put(pins, i, at, 0, small, small, small, isSeen ? pale : blue, live || isDeath || isSeen || stands ? 0 : v);
       put(pawns, i, at, p.kind === "kill" && marks.end[i] ? Math.atan2(-(marks.end[i].z - at.z), marks.end[i].x - at.x) : turnY,
-        3.6 * pop * Math.sqrt(v), 3.6 * pop * Math.sqrt(v), 3.6 * pop * Math.sqrt(v), sky, live && !isDeath ? 0.5 + 0.7 * v : 0);
-      put(rings, i, raised(0.16), 0, isSeen ? 1.3 : 1.2 + (live ? (1 - v) * 7 : 0), 1, isSeen ? 1.3 : 1.2 + (live ? (1 - v) * 7 : 0), isDeath ? hot : isSeen ? pale : sky, live ? v * v * 0.8 : isSeen ? v * 0.8 : 0);
+        3.6 * pop * Math.sqrt(v), 3.6 * pop * Math.sqrt(v), 3.6 * pop * Math.sqrt(v), blue, live && !isDeath ? 0.5 + 0.7 * v : 0);
+      put(rings, i, raised(0.16), 0, isSeen ? 1.3 : 1.2 + (live ? (1 - v) * 7 : 0), 1, isSeen ? 1.3 : 1.2 + (live ? (1 - v) * 7 : 0), isDeath ? hot : isSeen ? pale : blue, live ? v * v * 0.8 : isSeen ? v * 0.8 : 0);
       put(crosses, i, raised(0.35), 0, 1.35, 1.35, 1.35, hot, isDeath ? v : 0);
       const to = marks.end[i];
       if (to && v > 0) { // the shot
@@ -625,7 +577,7 @@ function createWorld(stage) {
         o.quaternion.setFromUnitVectors(new T.Vector3(1, 0, 0), dir.normalize());
         o.scale.set(len, thick, thick); o.updateMatrix();
         lines.setMatrixAt(i, o.matrix);
-        lines.setColorAt(i, tone.copy(sky).multiplyScalar(live ? 2.4 * v * v : 0.7 * v));
+        lines.setColorAt(i, tone.copy(blue).multiplyScalar(live ? 2.4 * v * v : 0.7 * v));
       } else lines.setMatrixAt(i, nothing);
     });
     for (const m of [fans, pins, pawns, rings, lines, crosses]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
@@ -642,23 +594,24 @@ function createWorld(stage) {
   }
 
   // ---- camera
-  let flight = null, spin = 0, panel = 0, topBar = 0, bottomBar = 0, wide = 1, tall = 1;
+  let flight = null, spin = 0, panel = 0, topBar = 0, bottomBar = 0;
   function homeView(flat) {
-    const free = Math.max(0.3, (wide - panel) / Math.max(1, tall - topBar - bottomBar)), half = Math.tan(camera.fov * Math.PI / 360) * (tall - topBar - bottomBar) / tall;
+    const free = Math.max(0.3, (wide - panel) / Math.max(1, tall - topBar - bottomBar)), half = Math.tan(FOV * Math.PI / 360) * (tall - topBar - bottomBar) / tall;
     const turned = Math.abs(Math.sin(spin)) > 0.7, w = turned ? box.d : box.w, d = turned ? box.w : box.d;
-    const lean = flat ? 0.0001 : 0.72, distance = 1.06 * Math.max((flat ? d : d * 0.86) / 2 / half, w / 2 / half / free) + (flat ? 0 : 6);
+    const lean = flat ? 0.0001 : 0.80, distance = 1.0 * Math.max((flat ? d : d * 0.86) / 2 / half, w / 2 / half / free) + (flat ? 0 : 6);
     return { target: new T.Vector3(box.cx, 0, box.cz), radius: distance, polar: lean, angle: spin };
   }
   let aim = "home"; // what the camera is on, kept when the window changes size
-  function fly(to, time = 900, arrive = false) {
+  function fly(to, time = 1200, arrive = false) {
+    if (calm) time = 0;
     let end;
     aim = to;
     if (to === "home" || to === "top") end = homeView(to === "top");
-    else { end = { target: to.clone(), radius: Math.max(90, box.size * 0.9), polar: 0.82, angle: spin }; }
-    const start = arrive ? { ...end, radius: end.radius * 1.5, polar: 0.05, angle: end.angle - 0.9 } : now();
+    else { end = { target: to.clone(), radius: Math.max(62, box.size * 0.62), polar: 0.92, angle: spin }; }
+    const start = arrive ? { ...end, radius: end.radius * 1.9, polar: 1.28, angle: end.angle - 1.5 } : now();
     while (end.angle - start.angle > Math.PI) start.angle += 2 * Math.PI;
     while (end.angle - start.angle < -Math.PI) start.angle -= 2 * Math.PI;
-    flight = { start, end, began: performance.now(), time };
+    flight = { start, end, began: performance.now(), time, long: arrive };
     wake();
   }
   function now() {
@@ -673,69 +626,96 @@ function createWorld(stage) {
   controls.addEventListener("start", () => { flight = null; wake(); });
   controls.addEventListener("change", wake);
 
-  // ---- drawing: only when something moves
-  let awake = 0, running = false, lastFrame = 0, slow = 0;
-  function wake() { awake = performance.now() + 350; if (!running) { running = true; requestAnimationFrame(loop); } }
+  function frameView() { // keeps the map centred in the space the panels leave free
+    camera.aspect = wide / tall;
+    if (filming) camera.setViewOffset(wide, tall, Math.min(0, panel) * 0.36, 0, wide, tall); else camera.setViewOffset(wide, tall, panel / 2, (bottomBar - topBar) / 2, wide, tall);
+    camera.updateProjectionMatrix();
+  }
+
+  // ---- drawing: full speed while something happens, gently otherwise
+  let awake = 0, running = false, lastFrame = 0, slow = 0, quick = 0, skipped = false, showreel = null;
+  const ambient = () => !calm && grade_ < 2 && !document.hidden;
+  function wake() { awake = performance.now() + 700; if (!running) { running = true; lastFrame = 0; requestAnimationFrame(loop); } }
+  document.addEventListener("visibilitychange", () => { lastFrame = 0; if (!document.hidden) wake(); });
+  const spot = new T.Vector3();
+  function pinTo(tag, at, lift, shift = "-50%,-50%") { // moves a label to its place on screen
+    spot.copy(at); spot.y += lift; spot.project(camera);
+    tag.style.transform = `translate(${shift}) translate(${((spot.x + 1) / 2 * wide).toFixed(1)}px,${((1 - spot.y) / 2 * tall).toFixed(1)}px)`;
+  }
   function loop(t) {
-    if (flight) {
-      const f = flight.time ? Math.min(1, (t - flight.began) / flight.time) : 1, e = 1 - (1 - Math.max(0, f)) ** 3, mix = (a, b) => a + (b - a) * e;
-      const { start: a, end: b } = flight;
+    const resting = t > awake && !flight && !filming && clock === null && !showreel;
+    if (resting && !ambient()) { running = false; return; }
+    requestAnimationFrame(loop);
+    if (resting && (skipped = !skipped)) return; // half speed is plenty for drifting clouds
+    const gap = lastFrame ? t - lastFrame : 16, dt = Math.min(0.05, Math.max(0, gap / 1000));
+    lastFrame = t;
+    if (choice === "auto" && !resting && gap < 10000 && !document.hidden) { // too slow for a while: make the picture lighter
+      if (gap > 27) slow += Math.min(5, gap / 27); else slow = Math.max(0, slow - 0.6);
+      if (slow > 40 && grade_ < 3) { slow = 0; setQuality(grade_ + 1); store.set("graphics-level", grade_); }
+    }
+    if (filming) {
+      camera.fov = 46; camera.near = 0.45; camera.far = 420; frameView();
+      camera.position.copy(filming.at); camera.lookAt(filming.to);
+    } else if (showreel) showreel(t / 1000, dt);
+    else if (flight) {
+      const f = flight.time ? Math.min(1, (t - flight.began) / flight.time) : 1, x = Math.max(0, f), e = flight.long ? 1 - (1 - x) ** 4 : x < 0.5 ? 4 * x ** 3 : 1 - (2 - 2 * x) ** 3 / 2, mix = (a, b) => a + (b - a) * e, { start: a, end: b } = flight;
       setCamera({ target: a.target.clone().lerp(b.target, e), radius: mix(a.radius, b.radius), polar: Math.max(0.0001, mix(a.polar, b.polar)), angle: mix(a.angle, b.angle) });
       if (f >= 1) flight = null;
-      awake = t + 350;
     } else {
       controls.autoRotate = clock !== null && !calm;
-      controls.autoRotateSpeed = 0.9;
+      controls.autoRotateSpeed = 0.8;
       controls.update();
     }
-    if (clock !== null) awake = t + 350;
-    ageSparks(Math.max(0, Math.min(0.1, (t - lastFrame) / 1000)));
-    if (running && t - lastFrame < 3000 && corners.enabled) { // on slow computers, leave out the soft shade
-      slow = t - lastFrame > 48 ? slow + 1 : Math.max(0, slow - 1);
-      if (slow > 25) corners.enabled = false;
-    }
-    lastFrame = t;
+    camera.updateMatrixWorld();
+    const near = camera.position.distanceTo(filming ? filming.to : controls.target), want = filming ? 3.3 : near < 60 ? 2.6 : 1.9;
+    if (Math.abs(want - level) > 0.004) { level = filming ? want : level + (want - level) * (1 - Math.exp(-dt * 5)); if (arena?.setWalls(level)) renderer.shadowMap.needsUpdate = true; }
+    dim += (wantDim - dim) * (1 - Math.exp(-dt * 5));
+    kit.calm.value = dim * 0.62;
+    sun.intensity = look.power * (1 - dim * 0.42);
+    animate(dt);
+    ageSparks(dt * (filming ? Math.max(rate, 0.15) : 1));
+    drift(dt * (filming ? Math.max(rate, 0.15) : 1));
+    if (reveal) { reveal.grow.value = Math.min(99, reveal.grow.value + dt * 34); reveal.time.value = t / 1000; }
+    for (const f of ghosts) { f.root.scale.setScalar(size); FigureKit.pose(f, dt, { aim: 1 }); f.mesh.material.opacity += ((reveal.grow.value > f.far ? 0.62 + 0.2 * Math.sin(t / 260) : 0) - f.mesh.material.opacity) * (1 - Math.exp(-dt * 7)); }
+    if (dust) dust.material.uniforms.time.value = t / 1000;
+    FigureKit.clock.value = t / 1000;
+    grade.uniforms.cut.value *= Math.exp(-dt * 9);
+    grade.uniforms.film.value = filming ? 1 : 0;
+    grade.uniforms.seed.value = t % 7;
+    points.material.uniforms.tall.value = tall * renderer.getPixelRatio() / 2;
+    sky.draw(camera, calm ? 40 : t / 1000);
     composer.render();
-    const p = new T.Vector3();
-    for (const s of labelled) {
-      p.copy(s.at); p.y += s.high || s.column.scale.y * 0.62; p.project(camera);
-      s.tag.style.transform = `translate(-50%,-50%) translate(${((p.x + 1) / 2 * wide).toFixed(1)}px,${((1 - p.y) / 2 * tall).toFixed(1)}px)`;
-    }
-    size = 1.35 + (FIGURE - 1.35) * Math.max(0, Math.min(1, (camera.position.distanceTo(controls.target) - 14) / 50));
-    for (const a of cast.values()) {
-      p.copy(a.at); a.body.scale.setScalar(size); a.ring.scale.setScalar(size / FIGURE); p.y += 2.3 * size; p.project(camera);
-      a.tag.style.transform = `translate(-50%,-100%) translate(${((p.x + 1) / 2 * wide).toFixed(1)}px,${((1 - p.y) / 2 * tall).toFixed(1)}px)`;
-    }
-    for (const s of signs) {
-      p.copy(s.at); p.y += 2.4; p.project(camera);
-      s.tag.style.transform = `translate(-50%,-50%) translate(${((p.x + 1) / 2 * wide).toFixed(1)}px,${((1 - p.y) / 2 * tall).toFixed(1)}px)`;
-    }
-    if (t < awake) requestAnimationFrame(loop); else running = false;
+    if (arena && stage.classList.contains("arriving")) requestAnimationFrame(() => stage.classList.remove("arriving"));
+    for (const s of labelled) pinTo(s.tag, s.at, s.high || s.column.scale.y * 0.62);
+    if (!filming) for (const a of cast.values()) pinTo(a.tag, a.at, 2.15 * size, "-50%,-100%");
+    for (const s of signs) pinTo(s.tag, s.at, 2.8);
   }
 
   function resize() {
     const w = stage.clientWidth, h = stage.clientHeight;
     if (!w || !h) return;
-    const over = innerWidth > 900, bar = document.querySelector(".when"), side = document.querySelector(".findings"), head = document.querySelector("header");
-    const next = [over && side ? side.offsetWidth + 20 : 0, over ? head.offsetHeight : 40, over ? (bar ? bar.offsetHeight + 40 : 30) : 10];
+    const over = innerWidth > 900 && !document.body.classList.contains("landing"), bar = document.querySelector(".when"), side = document.querySelector(".findings"), head = document.querySelector("header");
+    if (document.body.classList.contains("landing")) panel = 0;
+    const next = [document.body.classList.contains("landing") && innerWidth > 900 ? -w * 0.34 : over && side ? side.offsetWidth + 20 : 0, over ? head.offsetHeight : 0, over ? (bar ? bar.offsetHeight + 40 : 30) : 0];
     if (w === wide && h === tall && next[0] === panel && next[1] === topBar && next[2] === bottomBar) return;
+    const same = w === wide && h === tall;
     [wide, tall, panel, topBar, bottomBar] = [w, h, ...next];
-    const dpr = Math.min(devicePixelRatio || 1, 2);
-    renderer.setPixelRatio(dpr); renderer.setSize(w, h, false);
-    composer.setPixelRatio(dpr); composer.setSize(w, h);
-    camera.aspect = w / h;
-    camera.setViewOffset(w, h, panel / 2, (bottomBar - topBar) / 2, w, h); // keeps the map centred in the free space
-    if (model) fly(aim, flight ? 900 : 0);
+    if (!same) setQuality(grade_);
+    frameView();
+    if (arena && !showreel) { if (flight) flight.end = aim === "home" || aim === "top" ? homeView(aim === "top") : flight.end; else fly(aim, 0); }
     wake();
   }
   new ResizeObserver(resize).observe(stage);
   new ResizeObserver(resize).observe(document.querySelector("header"));
   resize();
   document.fonts?.ready.then(resize);
+  if (!arena) requestAnimationFrame(() => setTimeout(() => { if (!arena) { setCamera({ target: new T.Vector3(0, 0, 0), radius: 60, polar: 1.50, angle: 0.62 }); stage.classList.remove("arriving"); wake(); } }));
 
   return {
-    canvas, show, update, places, actors, moveActors, spark, killCam, blind, clearBlind, onFloor, clearLine: (x, y, x2, y2) => sees(y / 100, -x / 100, y2 / 100, -x2 / 100),
-    ground: buildGround,
+    canvas, show, update, places, actors, moveActors, spark, spike, film, endFilm, blind, clearBlind, onFloor, clearLine: (x, y, x2, y2) => sees(y / 100, -x / 100, y2 / 100, -x2 / 100),
+    ground: buildGround, place, setCamera, box: () => box,
+    direct: fn => { showreel = fn; if (fn) flight = null; wake(); }, // hands the camera to a page's own animation
+    quality: q => { if (q) { choice = q; store.set("graphics", q); if (q === "auto") store.set("graphics-level", 0); setQuality(q === "fast" ? 3 : 0); } return choice; },
     top: () => fly("top"), home: () => fly("home"),
     rotate: () => { spin += Math.PI / 2; fly("home"); },
     focus: i => i < 0 ? fly("home") : fly(labelled[i].at),

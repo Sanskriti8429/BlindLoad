@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BlindLoad: watch a match</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Cpath d='M2 5h9l4 4H6v10h9l-4 4H2Z' fill='%238aa'/%3E%3Cpath d='M13 14 26 6v16Z' fill='%2354cdf7'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Cpath d='M2 5h9l4 4H6v10h9l-4 4H2Z' fill='%238aa'/%3E%3Cpath d='M13 14 26 6v16Z' fill='%236fc8ff'/%3E%3C/svg%3E">
 <meta name="description" content="BlindLoad turns VALORANT match data into scouting a coach can use before the next match.">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header>
-  <div class="top"><p class="brand"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M2 5h9l4 4H6v10h9l-4 4H2Z" fill="currentColor"/><path d="M13 14 26 6v16Z" fill="#54cdf7"/></svg>BlindLoad</p>
-    <nav><a href="/">Game plan</a><a href="/players">Players</a><a href="/replay">My replay</a><a href="/match" aria-current="page">Watch a match</a><details class="menu"><summary>More</summary><div><a href="/utility">Abilities</a><a href="/operator">Sniper</a><a href="/radar">Guess their buy</a><a href="/buy">What to buy</a></div></details></nav>
+  <div class="top"><a class="brand" href="/"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M2 5h9l4 4H6v10h9l-4 4H2Z" fill="currentColor"/><path d="M13 14 26 6v16Z" fill="#6fc8ff"/></svg>BlindLoad</a>
+    <nav><a href="/plan">Game plan</a><a href="/players">Players</a><a href="/replay">My replay</a><a href="/match" aria-current="page">Watch a match</a><details class="menu"><summary>More</summary><div><a href="/utility">Abilities</a><a href="/operator">Sniper</a><a href="/radar">Guess their buy</a><a href="/buy">What to buy</a></div></details></nav>
     <div id="help"><button id="guide-open" type="button">Help</button><button id="about-open" type="button">About</button></div></div>
   <h1 class="ask" id="versus" hidden><span id="who"></span> <button id="change" type="button">Choose another match</button></h1>
 </header>
@@ -42,7 +42,11 @@
 </section>
 <script src="/vendor/three.js"></script>
 <script src="/common.js"></script>
+<script src="/sky.js"></script>
+<script src="/arena.js"></script>
+<script src="/figures.js"></script>
 <script src="/scene.js"></script>
+<script src="/stage.js"></script>
 <script src="/match.js"></script>
 </body>
 </html>
