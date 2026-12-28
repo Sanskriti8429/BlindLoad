@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BlindLoad Operator profile</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div class="top"><p class="brand">BlindLoad</p>
+    <nav><a href="/">Utility</a><a href="/operator" aria-current="page">Operator</a></nav></div>
+  <h1 class="ask">
+    <span>How does</span> <select id="team" aria-label="Team"></select>
+    <span>play the</span> <select id="weapon" aria-label="Gun"></select>
+    <span>on</span> <select id="map" aria-label="Map"></select>
+    <span>when</span> <select id="side" aria-label="Side"></select><span>?</span>
+  </h1>
+  <div class="narrow">
+    <label>Buy <select id="buy"></select></label>
+    <label>Patch <select id="patch"></select></label>
+    <button id="clear" type="button">Clear these filters</button>
+  </div>
+</header>
+<main id="main">
+  <section class="board" aria-label="Map">
+    <canvas id="canvas" role="img" aria-label="Map of where the gun's holder played"></canvas>
+    <div id="tip" hidden></div>
+    <div class="tools">
+      <button id="rotate" type="button">Rotate map</button>
+      <p id="legend"><i class="key kill"></i>Kill, with a line to the victim<i class="key death"></i>Holder died<i class="key seen"></i>Holder used an ability</p>
+    </div>
+  </section>
+  <section class="findings" aria-live="polite">
+    <h2 id="head"></h2>
+    <p id="warning" hidden></p>
+    <div id="facts"></div>
+    <ol id="spots"></ol>
+    <p class="note">Held means the player had the gun when the buy phase ended. Positions come only from kills, deaths and ability use, so quiet holds are missed.</p>
+  </section>
+</main>
+<section id="empty" hidden>
+  <h2>No match data yet</h2>
+  <p id="problem"></p>
+  <p>Run this in the project folder, then restart the app:</p>
+  <pre>python core\parse_match.py --find "VCT Americas - Kickoff 2025" --limit 22</pre>
+</section>
+<script src="/common.js"></script>
+<script src="/operator.js"></script>
+</body>
+</html>
