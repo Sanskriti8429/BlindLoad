@@ -9,35 +9,35 @@
 </head>
 <body>
 <header>
-  <div class="top"><p class="brand">BlindLoad</p>
-    <nav><a href="/" aria-current="page">Utility</a><a href="/operator">Operator</a></nav></div>
+  <div class="top"><p class="brand"><svg viewBox="0 0 26 26" aria-hidden="true"><path d="M3 4 23 13 3 22Z" fill="#63c5f2"/><path d="M3 4 13 13 3 22Z" fill="#0f212b" opacity=".62"/></svg>BlindLoad</p>
+    <nav><a href="/" aria-current="page">Utility</a><a href="/operator">Operator</a></nav>
+    <p id="demo" hidden>Sample data: every team, player and result is invented</p></div>
   <h1 class="ask">
     <span>Where does</span> <select id="team" aria-label="Team"></select>
     <span>use</span> <select id="category" aria-label="Type of utility"></select>
     <span>on</span> <select id="map" aria-label="Map"></select>
-    <span>when</span> <select id="side" aria-label="Side"></select><span>?</span>
+    <span>when</span> <select id="side" aria-label="Side"></select>
   </h1>
   <div class="narrow">
     <label>Agent <select id="agent"></select></label>
     <label>Player <select id="player"></select></label>
     <label>Ability <select id="ability"></select></label>
     <label>Buy <select id="buy"></select></label>
-    <label>Time <select id="time"></select></label>
     <label>Patch <select id="patch"></select></label>
     <button id="clear" type="button">Clear these filters</button>
   </div>
 </header>
 <main id="main">
   <section class="board" aria-label="Map">
-    <canvas id="canvas" role="img" aria-label="Map of ability casts"></canvas>
-    <div id="tip" hidden></div>
-    <div class="tools">
-      <div class="switch" role="group" aria-label="Map style">
-        <button id="dots" type="button" aria-pressed="true">Every cast</button>
-        <button id="heat" type="button" aria-pressed="false">Heatmap</button>
-      </div>
-      <button id="rotate" type="button">Rotate map</button>
-      <p id="legend"></p>
+    <div class="stage">
+      <div class="tools"><div class="switch" role="group" aria-label="Map style"><button id="dots" type="button" aria-pressed="true">Every cast</button><button id="heat" type="button" aria-pressed="false">Heatmap</button></div><button id="rotate" type="button">Rotate map</button></div>
+      <canvas id="canvas" role="img" aria-label="Map of the positions listed beside it"></canvas>
+      <div id="tip" hidden></div>
+    </div>
+    <p id="legend"></p>
+    <div class="when">
+      <button id="play" type="button">Play round</button>
+      <div id="bars" role="group" aria-label="Time in the round"><div id="head-line" hidden></div></div>
     </div>
   </section>
   <section class="findings" aria-live="polite">
@@ -52,7 +52,9 @@
   <h2>No match data yet</h2>
   <p id="problem"></p>
   <p>Run this in the project folder, then restart the app:</p>
-  <pre>python core\parse_match.py --find "VCT Americas - Kickoff 2025" --limit 22</pre>
+  <pre>python core/parse_match.py --find "VCT Americas - Kickoff 2025" --limit 22</pre>
+  <p>Or try it with invented sample data:</p>
+  <pre>python app/server.py --demo</pre>
 </section>
 <script src="/common.js"></script>
 <script src="/app.js"></script>

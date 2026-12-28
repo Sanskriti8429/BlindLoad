@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 
 import numpy as np
 
-from app.utility import FEW_ROUNDS, SPOT_RADIUS, find_spots, number, time_of
+from app.utility import FEW_ROUNDS, SPOT_RADIUS, find_spots, number, time_of, timeline
 
 GUNS = ("operator", "odin", "marshal", "outlaw")
 ENOUGH_SETUP = 60  # buy-phase casts needed before we trust the forward line
@@ -108,6 +108,7 @@ def profile(store, f):
         "full_with": {"won": sum(rounds[k]["won"] for k in full if k in held), "of": sum(k in held for k in full)},
         "full_without": {"won": sum(rounds[k]["won"] for k in without), "of": len(without)},
         "forward": forward, "forward_note": note,
+        "timeline": timeline(m["seconds"] for m in marks),
         "marks": marks if f.get("map") else [],
         "spots": find_spots(seen, len(held)) if f.get("map") else [],
         "spot_radius": SPOT_RADIUS, "floor": sorted(store.floor.get(f.get("map"), ())),

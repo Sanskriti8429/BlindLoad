@@ -53,9 +53,22 @@ def side_of(text):
 
 
 def tidy(cells):
-    """Drop stray floor squares, such as players falling off the map."""
-    around = [(a, b) for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b]
-    return {(x, y) for x, y in cells if sum((x + a, y + b) in cells for a, b in around) >= 3}
+    """Drop small islands, such as a player falling off the map. Squares up to
+    2 m apart count as connected, so thin or rarely used routes are kept."""
+    left, islands = set(cells), []
+    near = [(a, b) for a in range(-2, 3) for b in range(-2, 3) if a or b]
+    while left:
+        queue, island = [left.pop()], set()
+        while queue:
+            x, y = queue.pop()
+            island.add((x, y))
+            for a, b in near:
+                if (x + a, y + b) in left:
+                    left.remove((x + a, y + b))
+                    queue.append((x + a, y + b))
+        islands.append(island)
+    biggest = max(map(len, islands), default=0)
+    return set().union(*(i for i in islands if len(i) > 1 and len(i) * 100 >= biggest))
 
 
 def number(text):
@@ -121,6 +134,12 @@ class Store:
                 x, y = number(r[f"{who}_x"]), number(r[f"{who}_y"])
                 if x is not None and y is not None:
                     self.floor[r["map"]].add((int(x // 100), int(y // 100)))
+        floor_file = Path(folder) / "map_floor.csv"
+        self.full_floor = floor_file.exists()
+        if self.full_floor:
+            with open(floor_file, newline="", encoding="utf-8") as f:
+                for r in csv.DictReader(f):
+                    self.floor[r["map"]].add((int(r["x"]), int(r["y"])))
         self.floor = {name: tidy(cells) or cells for name, cells in self.floor.items()}
         # Only draw aim lines if the numbers really are directions (length about 1)
         good = sum(0.9 < n < 1.1 for n in lengths)
@@ -151,6 +170,7 @@ class Store:
         def round_ok(i, skip=()):
             return all(not f.get(n) or n in skip or i[n] == f[n] for n in ("map", "team", "side", "buy", "patch"))
 
+        everything = ("category", "agent", "player", "ability")
         in_rounds = [c for c in self.casts if round_ok(c["info"])]
         names = ("category", "agent", "player", "ability", "time")
         casts = [c for c in in_rounds if all(not f.get(n) or c[n] == f[n] for n in names)]
@@ -182,6 +202,8 @@ class Store:
             "base_agent": f.get("agent") or (next(iter(owners)) if len(owners) == 1 and
                                              (f.get("ability") or f.get("category")) else ""),
             "spots": find_spots(casts, len(chosen)), "spot_radius": SPOT_RADIUS,
+            "timeline": timeline(c["seconds"] for c in in_rounds
+                                 if all(not f.get(n) or c[n] == f[n] for n in everything)),
             "floor": sorted(self.floor.get(f.get("map"), ())), "aim_ok": self.aim_ok,
             "choices": {n: choices(n) for n in ("agent", "player", "ability")},
             "patches": sorted({i["patch"] for i in self.rounds.values() if round_ok(i, ("patch",)) and i["patch"]}),
@@ -193,6 +215,14 @@ class Store:
             return [0, 0]
         size = math.hypot(ax, ay)
         return [round(ax / size, 2), round(ay / size, 2)] if size > 0.05 else [0, 0]
+
+
+def timeline(times):
+    """Counts for the time bar: the buy phase, then 5-second steps up to 100 seconds."""
+    bars = [0] * 21
+    for t in times:
+        bars[0 if t is None else 1 + min(19, max(0, int(t // 5)))] += 1
+    return bars
 
 
 def find_spots(casts, base, top=3, least=3):

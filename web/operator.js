@@ -1,7 +1,7 @@
 "use strict";
 const FILTERS = ["team", "weapon", "map", "side", "buy", "patch"];
-const WINDOWS = { early: "First 20 seconds", mid: "20 to 40 seconds", late: "After 40 seconds" };
-let options, data, turns = 0, view = [], asked = 0;
+const SPAN = { early: "First 20 seconds", mid: "20 to 40 seconds", late: "After 40 seconds" };
+let options, data, time = "", turns = 0, view = [], asked = 0;
 
 function fillMaps(value) {
   const maps = options.maps[$("team").value] || options.all_maps;
@@ -24,10 +24,17 @@ async function load() {
   data = fresh;
   fill("patch", [["", "Any"], ...data.patches.map(p => [p, p])], $("patch").value);
   lit($("buy"));
+  time = "";
+  stopPlaying();
   $("tip").hidden = true;
   tell();
   draw();
 }
+
+function showBars() { // here the time bar only chooses which marks the map shows
+  showTimeline(data.timeline, time, t => { time = t; showBars(); draw(); });
+}
+const shown = p => (time && windowOf(p.seconds) !== time ? 0 : visible(p.seconds));
 
 function fact(heading) {
   const box = make($("facts"), "div", "fact");
@@ -44,7 +51,8 @@ function row(box, name, n, of) {
 function tell() {
   const gun = title($("weapon").value), d = data;
   $("facts").replaceChildren();
-  $("spots").replaceChildren();
+  listSpots([], null, draw);
+  showBars();
   $("warning").hidden = !(d.few && d.rounds);
   $("warning").textContent = `Only ${plural(d.rounds, "round")}. Treat this as a hint, not a habit.`;
   $("head").textContent = !d.rounds ? "The parsed matches have no rounds like this. Try another map, side or filter."
@@ -61,7 +69,7 @@ function tell() {
 
   const push = fact("How often the holder plays forward");
   if (d.forward.length) {
-    for (const f of d.forward) row(push, WINDOWS[f.time], f.forward, f.of);
+    for (const f of d.forward) row(push, SPAN[f.time], f.forward, f.of);
     make(push, "p", "note", "Out of rounds where we saw the holder in that time. Forward means over 5 metres past where defenders set up in the buy phase.");
   } else make(push, "p", "", d.forward_note);
 
@@ -74,7 +82,7 @@ function tell() {
 
   if (!d.spots.length) return;
   fact("Where the holder keeps turning up");
-  $("spots").replaceChildren(...d.spots.map((s, i) => spotItem(s, i, `${title(whenText(s.when))}.`)));
+  listSpots(d.spots, s => `${title(whenText(s.when))}.`, draw);
 }
 
 function draw() {
@@ -83,43 +91,40 @@ function draw() {
   view = [];
   if (!m) {
     const c = $("canvas"), g = c.getContext("2d");
-    g.fillStyle = "#51656e"; g.font = "18px 'Segoe UI', sans-serif"; g.textAlign = "center";
+    g.fillStyle = "#a3bcc5"; g.font = "18px 'Segoe UI', sans-serif"; g.textAlign = "center";
     g.fillText("Choose one map to see positions", c.clientWidth / 2, c.clientHeight / 2);
     return;
   }
   const g = m.g;
   view = data.marks.map(p => m.at(p.x, p.y));
-  g.lineWidth = 1.5;
-  data.marks.forEach((p, i) => {
-    const [x, y] = view[i];
-    if (p.kind === "kill" && p.x2 !== null && p.y2 !== null) {
-      const [a, b] = m.at(p.x2, p.y2);
-      g.strokeStyle = "rgba(27,85,196,.35)"; g.beginPath(); g.moveTo(x, y); g.lineTo(a, b); g.stroke();
-    }
-    if (p.kind === "seen") { g.strokeStyle = "#51656e"; g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.stroke(); }
+  data.marks.forEach((p, i) => { // lines first, so they stay under the marks
+    if (p.kind !== "kill" || p.x2 === null || p.y2 === null || !shown(p)) return;
+    const [x, y] = view[i], [a, b] = m.at(p.x2, p.y2), line = g.createLinearGradient(x, y, a, b);
+    line.addColorStop(0, `rgba(${SKY},.9)`); line.addColorStop(1, `rgba(${SKY},.12)`);
+    g.globalAlpha = shown(p); g.strokeStyle = line; g.lineWidth = clock === null ? 1.6 : 3;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(a, b); g.stroke();
   });
   data.marks.forEach((p, i) => {
-    const [x, y] = view[i];
-    if (p.kind === "kill") { g.fillStyle = "#1b55c4"; g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); }
+    const [x, y] = view[i], show = shown(p);
+    if (!show) return;
+    g.globalAlpha = show;
+    if (p.kind === "seen") { g.strokeStyle = "#c4d6dc"; g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.stroke(); }
+    if (p.kind === "kill") dot(g, x, y, 5.5);
     if (p.kind === "death") {
-      g.strokeStyle = "#c8203a"; g.lineWidth = 2.5; g.beginPath();
-      g.moveTo(x - 4, y - 4); g.lineTo(x + 4, y + 4); g.moveTo(x + 4, y - 4); g.lineTo(x - 4, y + 4); g.stroke();
+      g.strokeStyle = CORAL; g.lineWidth = 2.5; g.beginPath();
+      g.moveTo(x - 5, y - 5); g.lineTo(x + 5, y + 5); g.moveTo(x + 5, y - 5); g.lineTo(x - 5, y + 5); g.stroke();
     }
   });
+  g.globalAlpha = 1;
   markSpots(m, data.spots, data.spot_radius);
 }
 
 function hover(e) {
-  const tip = $("tip"), box = $("canvas").getBoundingClientRect(), mx = e.clientX - box.left, my = e.clientY - box.top;
-  let best = -1, near = 12;
-  view.forEach(([x, y], i) => { const d = Math.hypot(x - mx, y - my); if (d < near) { near = d; best = i; } });
-  tip.hidden = best < 0;
-  if (best < 0) return;
+  const [best, mx, my, width] = nearest(e, view, i => shown(data.marks[i]) > 0);
+  if (best < 0) return showTip(best);
   const p = data.marks[best];
-  tip.textContent = `${p.player} ${{ kill: "got a kill", death: "died", seen: "used an ability" }[p.kind]}, round ${p.round}` +
-    (p.seconds === null ? "" : `, ${Math.round(p.seconds)} seconds in`);
-  tip.style.left = Math.max(0, Math.min(mx + 14, box.width - 235)) + "px";
-  tip.style.top = Math.max(0, my - 54) + "px";
+  showTip(best, mx, my, width, `${p.player} ${{ kill: "got a kill", death: "died", seen: "used an ability" }[p.kind]}, round ${p.round}` +
+    (p.seconds === null ? "" : `, ${Math.round(p.seconds)} seconds in`));
 }
 
 async function start() {
@@ -136,7 +141,8 @@ async function start() {
   for (const id of ["weapon", "map", "side", "buy", "patch"]) $(id).onchange = load;
   $("clear").onclick = () => { $("buy").value = $("patch").value = ""; load(); };
   $("rotate").onclick = () => { turns = (turns + 1) % 4; $("tip").hidden = true; draw(); };
-  $("canvas").onpointermove = hover;
+  $("play").onclick = () => playRound(draw);
+  $("canvas").onpointermove = e => { if (data) hover(e); };
   $("canvas").onpointerleave = () => { $("tip").hidden = true; };
   new ResizeObserver(draw).observe($("canvas"));
   load();

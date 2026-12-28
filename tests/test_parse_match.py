@@ -153,6 +153,7 @@ def test_loadouts_agents_and_patch(tmp_path):
     rows = p.tables()["loadouts"]
     assert [(r["round"], r["weapons"], r["agent"], r["side"], r["map"]) for r in rows] == [
         (1, "ghost;operator", "Jett", "attacker", "haven"), (2, "ghost;operator", "Jett", "attacker", "haven")]
+    assert {(x, y) for _, _, x, y in p.floor} == {(0, 0)} and sum(p.floor.values()) == 10
     assert p.other_items == {"knife": 2} and p.stashed_weapons == 2
     assert (p.kills[0]["killer_agent"], p.kills[0]["victim_agent"], p.abilities[0]["agent"]) == ("Jett", "Sage", "Jett")
     assert all(r["patch"] == "10.0" for rows in p.tables().values() for r in rows)
@@ -183,4 +184,5 @@ def test_abandoned_map_loadouts_are_removed(tmp_path):
     f.round("bad", 1, 3000)
     f.games.clear()
     f.add("series-!started-game", target={"id": "bad"}, full=True)
-    assert parse_with(tmp_path, f).loadouts == {}
+    p = parse_with(tmp_path, f)
+    assert p.loadouts == {} and not p.floor

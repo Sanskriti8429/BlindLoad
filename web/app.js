@@ -1,8 +1,8 @@
 "use strict";
 const TOP = ["team", "category", "map", "side"];
-const MORE = ["agent", "player", "ability", "buy", "time", "patch"];
-const TIMES = [["", "Any"], ["setup", "Buy phase"], ["early", "First 20 s"], ["mid", "20 to 40 s"], ["late", "After 40 s"]];
-let options, data, style = "dots", turns = 0, view, asked = 0;
+const MORE = ["agent", "player", "ability", "buy", "patch"];
+let options, data, time = "", style = "dots", turns = 0, view = [], asked = 0;
+const nameOf = (id, v) => id === "player" ? v : title(v);
 
 function fillMaps(value) {
   const maps = options.maps[$("team").value] || options.all_maps;
@@ -10,9 +10,9 @@ function fillMaps(value) {
 }
 
 async function load() {
-  const mine = ++asked;
-  const q = new URLSearchParams();
+  const mine = ++asked, q = new URLSearchParams();
   for (const id of [...TOP, ...MORE]) if ($(id).value) q.set(id, $(id).value);
+  if (time) q.set("time", time);
   let fresh;
   try {
     const res = await fetch("/api/utility?" + q);
@@ -25,17 +25,17 @@ async function load() {
   if (mine !== asked) return; // a newer question is already on its way
   data = fresh;
   for (const id of ["agent", "player", "ability"]) {
-    const now = $(id).value, list = data.choices[id].map(c => [c.value, `${title2(id, c.value)} (${c.count})`]);
-    if (now && !list.some(([v]) => v === now)) list.unshift([now, `${title2(id, now)} (0)`]);
+    const now = $(id).value, list = data.choices[id].map(c => [c.value, `${nameOf(id, c.value)} (${c.count})`]);
+    if (now && !list.some(([v]) => v === now)) list.unshift([now, `${nameOf(id, now)} (0)`]);
     fill(id, [["", "Any"], ...list], now);
   }
   fill("patch", [["", "Any"], ...data.patches.map(p => [p, p])], $("patch").value);
-  for (const id of ["buy", "time"]) lit($(id));
+  lit($("buy"));
+  stopPlaying();
   $("tip").hidden = true;
   tell();
   draw();
 }
-const title2 = (id, v) => id === "player" ? v : title(v);
 
 function tell() {
   const who = data.base_agent ? ` with ${title(data.base_agent)}` : "";
@@ -46,79 +46,82 @@ function tell() {
       : "The parsed matches have no rounds like this. Try another map, side or filter.";
   $("warning").hidden = !(data.few && data.rounds);
   $("warning").textContent = `Only ${plural(data.rounds, "round")}. Treat this as a hint, not a habit.`;
-  $("legend").textContent = style === "dots"
-    ? `${plural(data.casts.length, "cast")}${data.aim_ok ? ". Lines show aim direction." : ""}`
-    : `${plural(data.casts.length, "cast")}. Darker means used more often.`;
-  $("spots").replaceChildren(...data.spots.map((p, i) => spotItem(p, i,
-    `Mostly ${title(p.ability)} (${title(p.agent || "unknown agent")}), ${whenText(p.when)}.`)));
-  if (!data.spots.length && data.rounds) {
-    const li = document.createElement("li");
-    li.innerHTML = '<p class="none">No spot was used in 3 or more rounds. Try a wider filter.</p>';
-    $("spots").append(li);
-  }
+  legend();
+  showTimeline(data.timeline, time, t => { time = t; load(); });
+  listSpots(data.spots, s => `Mostly ${title(s.ability)} (${title(s.agent || "unknown agent")}), ${whenText(s.when)}.`, draw);
+  if (!data.spots.length && data.rounds)
+    make(make($("spots"), "li"), "p", "none", "No spot was used in 3 or more rounds. Try a wider filter.");
+}
+function legend() {
+  $("legend").textContent = plural(data.casts.length, "cast") +
+    (style === "heat" ? ". Brighter means used more often." : data.aim_ok ? ". Beams show where the player was aiming." : ".");
 }
 
 function draw() {
   if (!data) return;
   const m = openMap($("canvas"), data.floor, turns);
   if (!m) return;
-  const g = m.g;
+  const g = m.g, many = data.casts.length > 500;
   view = data.casts.map(c => m.at(c[0], c[1]));
-  if (style === "heat") heat(m);
+  if (style === "heat" && clock === null) heat(m);
   else {
-    const many = data.casts.length > 600;
-    g.strokeStyle = g.fillStyle = "#1b55c4";
-    g.lineWidth = 1.5;
-    g.globalAlpha = many ? 0.3 : 0.55;
-    data.casts.forEach((c, i) => {
-      if (!c[2] && !c[3]) return;
-      const [x, y] = view[i], [a, b] = turn(c[2], c[3], turns);
-      g.beginPath(); g.moveTo(x, y); g.lineTo(x + a * 14, y + b * 14); g.stroke();
+    if (data.aim_ok) data.casts.forEach((c, i) => {
+      const show = visible(c[8]);
+      if (!show || (!c[2] && !c[3])) return;
+      const [x, y] = view[i], [a, b] = turn(c[2], c[3], turns), way = Math.atan2(b, a), long = clock === null ? (many ? 16 : 30) : 52;
+      const beam = g.createRadialGradient(x, y, 0, x, y, long);
+      beam.addColorStop(0, `rgba(${SKY},${(many ? 0.28 : 0.55) * show})`);
+      beam.addColorStop(1, `rgba(${SKY},0)`);
+      g.fillStyle = beam;
+      g.beginPath(); g.moveTo(x, y); g.arc(x, y, long, way - 0.24, way + 0.24); g.fill();
     });
-    g.globalAlpha = many ? 0.45 : 0.8;
-    for (const [x, y] of view) { g.beginPath(); g.arc(x, y, many ? 2.5 : 3.5, 0, 7); g.fill(); }
+    data.casts.forEach((c, i) => {
+      const show = visible(c[8]);
+      if (!show) return;
+      g.globalAlpha = show * (many ? 0.7 : 0.95);
+      dot(g, view[i][0], view[i][1], clock !== null ? 5 : many ? 2.6 : 3.8);
+    });
     g.globalAlpha = 1;
   }
   markSpots(m, data.spots, data.spot_radius);
 }
 
 function heat(m) {
-  const size = 200, cells = new Map(); // 2 m squares, softened with their neighbours
-  for (const c of data.casts) {
-    const i = Math.floor(c[0] / size), j = Math.floor(c[1] / size);
-    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
-      const key = (i + a) + "," + (j + b);
-      cells.set(key, (cells.get(key) || 0) + (a || b ? (a && b ? 0.25 : 0.5) : 1));
-    }
+  if (!view.length) return;
+  const c = sheet(Math.ceil(m.w / 2), Math.ceil(m.h / 2)), h = c.getContext("2d", { willReadFrequently: true });
+  const reach = Math.max(260 * m.k, 7), counts = new Map();
+  for (const p of data.casts) { const key = Math.floor(p[0] / 250) + "," + Math.floor(p[1] / 250); counts.set(key, (counts.get(key) || 0) + 1); }
+  const each = Math.max(0.02, Math.min(0.5, 1.6 / Math.max(...counts.values())));
+  for (const [x, y] of view) {
+    const s = h.createRadialGradient(x / 2, y / 2, 0, x / 2, y / 2, reach);
+    s.addColorStop(0, `rgba(0,0,0,${each})`); s.addColorStop(1, "rgba(0,0,0,0)");
+    h.fillStyle = s; h.fillRect(x / 2 - reach, y / 2 - reach, reach * 2, reach * 2);
   }
-  const top = Math.max(...cells.values(), 1), s = size * m.k + 0.6;
-  for (const [key, n] of cells) {
-    const [i, j] = key.split(",").map(Number), t = Math.sqrt(n / top);
-    const [x, y] = m.at((i + 0.5) * size, (j + 0.5) * size);
-    m.g.fillStyle = `rgba(${Math.round(120 - 105 * t)},${Math.round(165 - 130 * t)},${Math.round(235 - 115 * t)},${0.15 + 0.8 * t})`;
-    m.g.fillRect(x - s / 2, y - s / 2, s, s);
+  const img = h.getImageData(0, 0, c.width, c.height), d = img.data;
+  const ramp = [[45, 125, 175], [99, 197, 242], [255, 190, 85], [255, 246, 220]];
+  for (let i = 0; i < d.length; i += 4) {
+    if (!d[i + 3]) continue;
+    const t = d[i + 3] / 255 * 3, a = Math.min(2, Math.floor(t)), f = t - a;
+    for (let j = 0; j < 3; j++) d[i + j] = ramp[a][j] + (ramp[a + 1][j] - ramp[a][j]) * f;
+    d[i + 3] = Math.min(235, d[i + 3] * 4);
   }
+  h.putImageData(img, 0, 0);
+  m.g.drawImage(c, 0, 0, m.w, m.h);
 }
 
 function hover(e) {
-  const tip = $("tip"), box = $("canvas").getBoundingClientRect();
-  const mx = e.clientX - box.left, my = e.clientY - box.top;
-  let best = -1, near = 12;
-  if (view) view.forEach(([x, y], i) => { const d = Math.hypot(x - mx, y - my); if (d < near) { near = d; best = i; } });
-  tip.hidden = best < 0;
-  if (best < 0) return;
+  const [best, mx, my, width] = nearest(e, view, i => visible(data.casts[i][8]) > 0);
+  if (best < 0) return showTip(best);
   const [, , , , player, agent, ability, round, seconds] = data.casts[best];
-  tip.textContent = `${title(ability)} by ${player} (${title(agent)}), round ${round}, ` +
-    (seconds === null ? "buy phase" : `${Math.round(seconds)} seconds in`);
-  tip.style.left = Math.max(0, Math.min(mx + 14, box.width - 235)) + "px";
-  tip.style.top = Math.max(0, my - 54) + "px";
+  showTip(best, mx, my, width, `${title(ability)} by ${player} (${title(agent)}), round ${round}, ` +
+    (seconds === null ? "buy phase" : `${Math.round(seconds)} seconds in`));
 }
 
 function setStyle(s) {
   style = s;
   $("dots").setAttribute("aria-pressed", s === "dots");
   $("heat").setAttribute("aria-pressed", s === "heat");
-  if (data) { tell(); draw(); }
+  if (data) { legend(); draw(); }
 }
 
 async function start() {
@@ -130,16 +133,16 @@ async function start() {
   fillMaps();
   fill("side", SIDES);
   fill("buy", BUYS);
-  fill("time", TIMES);
   for (const id of ["agent", "player", "ability", "patch"]) fill(id, [["", "Any"]]);
   $("team").onchange = () => { fillMaps($("map").value); for (const id of ["agent", "player", "ability"]) $(id).value = ""; load(); };
   $("category").onchange = () => { for (const id of ["agent", "ability"]) $(id).value = ""; load(); };
   for (const id of ["map", "side", ...MORE]) $(id).onchange = load;
-  $("clear").onclick = () => { for (const id of MORE) $(id).value = ""; load(); };
+  $("clear").onclick = () => { for (const id of MORE) $(id).value = ""; time = ""; load(); };
   $("dots").onclick = () => setStyle("dots");
   $("heat").onclick = () => setStyle("heat");
   $("rotate").onclick = () => { turns = (turns + 1) % 4; $("tip").hidden = true; draw(); };
-  $("canvas").onpointermove = hover;
+  $("play").onclick = () => playRound(draw);
+  $("canvas").onpointermove = e => { if (data) hover(e); };
   $("canvas").onpointerleave = () => { $("tip").hidden = true; };
   new ResizeObserver(draw).observe($("canvas"));
   load();

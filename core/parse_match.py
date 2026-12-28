@@ -1,9 +1,10 @@
-"""BlindLoad parser: turns GRID match feeds into four simple tables.
+"""BlindLoad parser: turns GRID match feeds into simple tables.
 
     rounds.csv     one row per team per round (money, loadout, buy type, result)
     kills.csv      one row per kill (weapon, both positions, sides)
     abilities.csv  one row per ability cast (position and aim direction)
     loadouts.csv   one row per player per round (weapons held when buying ends)
+    map_floor.csv  how often players were seen in each square metre of each map
 
 Usage:
     python core/parse_match.py --series 2748743
@@ -131,6 +132,7 @@ class SeriesParser:
         self.meta = meta or Metadata()
         self.loadouts = {}
         self.other_items = Counter()
+        self.floor = Counter()  # (session, game, x, y) in whole metres -> times seen
         self.stashed_weapons = self.no_inventory = 0
         self.session = 0
         self.rounds, self.kills, self.abilities = {}, [], []
@@ -208,6 +210,7 @@ class SeriesParser:
             return
         self.locate(ev)
         state = ev.get("seriesState") or {}
+        self.add_floor(ev, state)
         if ev.get("includesFullState") and state:
             self.read_state(state)
             self.final[self.session] = state
@@ -233,6 +236,17 @@ class SeriesParser:
             self.add_kill(at, ev)
         elif kind == "player-used-ability":
             self.add_ability(at, ev)
+
+    def add_floor(self, ev, state):
+        spots = [(self.game_id, dig(ev, who, "state", "game", "position")) for who in ("actor", "target")]
+        if ev.get("includesFullState"):
+            spots += [(game["id"], player.get("position")) for game in state.get("games") or []
+                      if game["id"] == self.game_id
+                      for team in game.get("teams") or [] for player in team.get("players") or []]
+        for game_id, pos in spots:
+            x, y = dig(pos, "x"), dig(pos, "y")
+            if game_id and isinstance(x, (int, float)) and isinstance(y, (int, float)) and (x or y):
+                self.floor[(self.session, game_id, int(x // 100), int(y // 100))] += 1
 
     def add_loadouts(self, state):
         if self.round_no is None:
@@ -300,6 +314,7 @@ class SeriesParser:
         self.kills = [r for r in self.kills if keep(r)]
         self.abilities = [r for r in self.abilities if keep(r)]
         self.loadouts = {k: r for k, r in self.loadouts.items() if keep(r)}
+        self.floor = Counter({k: n for k, n in self.floor.items() if k[:2] != (self.session, game_id)})
         self.rolled_back += 1
         if self.game_id == game_id:
             self.game_id = self.round_no = self.live_since = None
@@ -399,6 +414,7 @@ def main():
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    floor = Counter()
     totals, sources, buys, other_items, blanks = Counter(), Counter(), Counter(), Counter(), Counter()
     meta = Metadata(root)
     if not meta.found:
@@ -426,6 +442,8 @@ def main():
             blanks["player snapshots without an inventory"] += p.no_inventory
             blanks["guns marked as stashed"] += p.stashed_weapons
             other_items.update(p.other_items)
+            for (_, game_id, x, y), n in p.floor.items():
+                floor[(p.maps.get(game_id, ""), x, y)] += n
             sources.update(r["weapon_from"] or "unknown" for r in p.kills)
             buys.update(r["buy_type"] or "missing" for r in p.rounds.values())
             print(f"{sid}: {len(p.rounds)} team-rounds, {len(p.kills)} kills, {len(p.abilities)} abilities, "
@@ -440,7 +458,12 @@ def main():
         for f in files.values():
             f.close()
 
+    with open(out / "map_floor.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["map", "x", "y", "count"])
+        w.writerows([*key, n] for key, n in sorted(floor.items()))
     print(f"\nSaved to {out}")
+    print("Map squares seen:", dict(Counter(name for name, _, _ in floor)))
     print("Rows:", dict(totals))
     print("Weapon found from:", dict(sources))
     print("Buy types:", dict(buys))
