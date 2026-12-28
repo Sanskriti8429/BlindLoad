@@ -34,6 +34,7 @@ function shareLine(box, n, of) {
 const whenText = when => when === "setup" ? "usually in the buy phase"
   : when < 2 ? "usually as the round starts" : `usually ${when} seconds in`;
 
+let world = null; // the 3D map, or null when this computer cannot show it
 let picked = -1; // the spot being looked at, or -1
 function listSpots(spots, text, redraw) {
   picked = -1;
@@ -47,6 +48,7 @@ function listSpots(spots, text, redraw) {
     make(box, "p", "", `By ${s.players.join(" and ")}.`);
     const pick = () => {
       picked = picked === i ? -1 : i;
+      world?.focus(picked);
       [...$("spots").children].forEach((e, j) => e.classList.toggle("picked", j === picked));
       redraw();
     };
@@ -214,7 +216,7 @@ function dot(g, x, y, size) {
 }
 
 function nearest(e, points, usable) {
-  const box = $("canvas").getBoundingClientRect(), mx = e.clientX - box.left, my = e.clientY - box.top;
+  const box = e.currentTarget.getBoundingClientRect(), mx = e.clientX - box.left, my = e.clientY - box.top;
   let best = -1, near = 12;
   points.forEach(([x, y], i) => { const d = Math.hypot(x - mx, y - my); if (d < near && usable(i)) { near = d; best = i; } });
   return [best, mx, my, box.width];
@@ -226,6 +228,20 @@ function showTip(best, mx, my, width, text) {
   tip.textContent = text;
   tip.style.left = Math.max(4, Math.min(mx + 14, width - 240)) + "px";
   tip.style.top = Math.max(4, my - 56) + "px";
+}
+
+// Wires the buttons both screens share
+function startMap(draw, hover) {
+  world = createWorld(document.querySelector(".stage"));
+  $("canvas").hidden = !!world;
+  $("home").hidden = $("top").hidden = !world;
+  $("home").onclick = () => world.home();
+  $("top").onclick = () => world.top();
+  $("play").onclick = () => playRound(draw);
+  const surface = world ? world.canvas : $("canvas");
+  surface.onpointermove = e => { if (!e.buttons) hover(e); };
+  surface.onpointerleave = surface.onpointerdown = () => { $("tip").hidden = true; };
+  if (!world) new ResizeObserver(draw).observe($("canvas"));
 }
 
 async function getOptions() { // null, with instructions on screen, when there is no data

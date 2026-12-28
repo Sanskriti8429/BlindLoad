@@ -34,6 +34,14 @@ async function load() {
   stopPlaying();
   $("tip").hidden = true;
   tell();
+  world?.ground(data.floor);
+  show();
+}
+
+function show() { // hands new marks to the 3D map
+  if (!data) return;
+  world?.show({ heat: style === "heat", spots: data.spots, radius: data.spot_radius, amount: p => visible(p.seconds),
+    points: data.casts.map(c => ({ x: c[0], y: c[1], ax: c[2], ay: c[3], seconds: c[8] })) });
   draw();
 }
 
@@ -54,11 +62,12 @@ function tell() {
 }
 function legend() {
   $("legend").textContent = plural(data.casts.length, "cast") +
-    (style === "heat" ? ". Brighter means used more often." : data.aim_ok ? ". Beams show where the player was aiming." : ".");
+    (style === "heat" ? ". Taller and brighter means used more often." : data.aim_ok ? ". Beams show where the player was aiming." : ".");
 }
 
 function draw() {
   if (!data) return;
+  if (world) return world.update();
   const m = openMap($("canvas"), data.floor, turns);
   if (!m) return;
   const g = m.g, many = data.casts.length > 500;
@@ -110,6 +119,8 @@ function heat(m) {
 }
 
 function hover(e) {
+  if (style === "heat" && clock === null) return;
+  if (world) view = world.screen();
   const [best, mx, my, width] = nearest(e, view, i => visible(data.casts[i][8]) > 0);
   if (best < 0) return showTip(best);
   const [, , , , player, agent, ability, round, seconds] = data.casts[best];
@@ -121,7 +132,7 @@ function setStyle(s) {
   style = s;
   $("dots").setAttribute("aria-pressed", s === "dots");
   $("heat").setAttribute("aria-pressed", s === "heat");
-  if (data) { legend(); draw(); }
+  if (data) { legend(); show(); }
 }
 
 async function start() {
@@ -140,11 +151,10 @@ async function start() {
   $("clear").onclick = () => { for (const id of MORE) $(id).value = ""; time = ""; load(); };
   $("dots").onclick = () => setStyle("dots");
   $("heat").onclick = () => setStyle("heat");
-  $("rotate").onclick = () => { turns = (turns + 1) % 4; $("tip").hidden = true; draw(); };
-  $("play").onclick = () => playRound(draw);
-  $("canvas").onpointermove = e => { if (data) hover(e); };
-  $("canvas").onpointerleave = () => { $("tip").hidden = true; };
-  new ResizeObserver(draw).observe($("canvas"));
+  $("rotate").onclick = () => {
+    if (world) return world.rotate();
+    turns = (turns + 1) % 4; $("tip").hidden = true; draw(); };
+  startMap(draw, e => { if (data) hover(e); });
   load();
 }
 start();

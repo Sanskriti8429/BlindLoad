@@ -111,7 +111,7 @@ def profile(store, f):
         "timeline": timeline(m["seconds"] for m in marks),
         "marks": marks if f.get("map") else [],
         "spots": find_spots(seen, len(held)) if f.get("map") else [],
-        "spot_radius": SPOT_RADIUS, "floor": sorted(store.floor.get(f.get("map"), ())),
+        "spot_radius": SPOT_RADIUS, "floor": store.ground.get(f.get("map"), []),
         "patches": sorted({i["patch"] for i in store.rounds.values() if i["patch"]
                            and all(not f.get(n) or i[n] == f[n] for n in names if n != "patch")}),
     }

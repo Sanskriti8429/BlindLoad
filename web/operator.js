@@ -28,6 +28,10 @@ async function load() {
   stopPlaying();
   $("tip").hidden = true;
   tell();
+  world?.ground(data.floor);
+  world?.show({ spots: data.spots, radius: data.spot_radius, amount: shown,
+    points: data.marks });
+  $("legend").hidden = !data.floor.length;
   draw();
 }
 
@@ -87,14 +91,11 @@ function tell() {
 
 function draw() {
   if (!data) return;
+  $("pick-map").hidden = !!data.floor.length;
+  if (world) return world.update();
   const m = openMap($("canvas"), data.floor, turns);
   view = [];
-  if (!m) {
-    const c = $("canvas"), g = c.getContext("2d");
-    g.fillStyle = "#a3bcc5"; g.font = "18px 'Segoe UI', sans-serif"; g.textAlign = "center";
-    g.fillText("Choose one map to see positions", c.clientWidth / 2, c.clientHeight / 2);
-    return;
-  }
+  if (!m) return;
   const g = m.g;
   view = data.marks.map(p => m.at(p.x, p.y));
   data.marks.forEach((p, i) => { // lines first, so they stay under the marks
@@ -120,6 +121,7 @@ function draw() {
 }
 
 function hover(e) {
+  if (world) view = world.screen();
   const [best, mx, my, width] = nearest(e, view, i => shown(data.marks[i]) > 0);
   if (best < 0) return showTip(best);
   const p = data.marks[best];
@@ -140,11 +142,10 @@ async function start() {
   $("team").onchange = () => { fillMaps($("map").value); load(); };
   for (const id of ["weapon", "map", "side", "buy", "patch"]) $(id).onchange = load;
   $("clear").onclick = () => { $("buy").value = $("patch").value = ""; load(); };
-  $("rotate").onclick = () => { turns = (turns + 1) % 4; $("tip").hidden = true; draw(); };
-  $("play").onclick = () => playRound(draw);
-  $("canvas").onpointermove = e => { if (data) hover(e); };
-  $("canvas").onpointerleave = () => { $("tip").hidden = true; };
-  new ResizeObserver(draw).observe($("canvas"));
+  $("rotate").onclick = () => {
+    if (world) return world.rotate();
+    turns = (turns + 1) % 4; $("tip").hidden = true; draw(); };
+  startMap(draw, e => { if (data) hover(e); });
   load();
 }
 start();

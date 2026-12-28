@@ -20,7 +20,11 @@ from app.utility import MissingData, Store  # noqa: E402
 
 PAGES = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
          "/app.js": ("app.js", "text/javascript"), "/common.js": ("common.js", "text/javascript"),
-         "/operator": ("operator.html", "text/html"), "/operator.js": ("operator.js", "text/javascript")}
+         "/operator": ("operator.html", "text/html"), "/operator.js": ("operator.js", "text/javascript"),
+         "/scene.js": ("scene.js", "text/javascript"), "/vendor/three.js": ("vendor/three.js", "text/javascript")}
+PAGES |= {f"/vendor/{name}.woff2": (f"vendor/{name}.woff2", "font/woff2") for name in (
+    "saira-latin-400-normal", "saira-latin-600-normal",
+    "saira-condensed-latin-500-normal", "saira-condensed-latin-700-normal")}
 
 
 def make_handler(store, problem=""):
@@ -47,7 +51,7 @@ def make_handler(store, problem=""):
 
         def reply(self, code, body, kind):
             self.send_response(code)
-            self.send_header("Content-Type", f"{kind}; charset=utf-8")
+            self.send_header("Content-Type", kind if kind.startswith("font") else f"{kind}; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'")

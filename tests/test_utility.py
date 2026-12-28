@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.server import make_handler  # noqa: E402
-from app.utility import MissingData, Store, category, side_of, tidy, time_of, timeline  # noqa: E402
+from app.utility import MissingData, Store, category, ground, side_of, tidy, time_of, timeline  # noqa: E402
 from core.parse_match import ABILITY_COLS, KILL_COLS, LOADOUT_COLS, ROUND_COLS  # noqa: E402
 
 
@@ -112,3 +112,11 @@ def test_timeline():
 def test_time_bar_keeps_all_times_when_one_is_chosen(tmp_path):
     r = Store(make_tables(tmp_path)).query({"map": "haven", "time": "mid"})
     assert len(r["casts"]) == 2 and sum(r["timeline"]) == 14
+
+
+def test_ground_follows_cast_heights():
+    cells = {(x, y) for x in range(30) for y in range(12)}
+    seen = {(x, y): [0, 0, 400] if x < 15 else [300, 310, 900] for x, y in cells if y % 2}
+    h = {(x, y): z for x, y, z in ground(cells, seen)}
+    assert h[(3, 6)] < 0.2 and 2.8 < h[(27, 6)] < 3.2  # jumps (400, 900) are ignored
+    assert {z for _, _, z in ground(cells, {})} == {0}

@@ -34,6 +34,7 @@ CATEGORIES = {
         "relaybolt undercut thrash annihilation"),
 }
 CATEGORY_OF = {name: cat for cat, names in CATEGORIES.items() for name in names.split()}
+AIRBORNE = {"updraft", "tailwind", "highgear", "blastpack", "gatecrash", "shroudedstep", "fromtheshadows"}
 TIMES = {"setup": "buy phase", "early": "first 20 seconds", "mid": "20 to 40 seconds", "late": "after 40 seconds"}
 NEEDED = {"rounds": "loadout_start", "kills": "killer_agent", "abilities": "agent", "loadouts": "weapons"}
 
@@ -69,6 +70,45 @@ def tidy(cells):
         islands.append(island)
     biggest = max(map(len, islands), default=0)
     return set().union(*(i for i in islands if len(i) > 1 and len(i) * 100 >= biggest))
+
+
+def ground(cells, seen):
+    """Height of each floor square in metres, from the heights of ability casts.
+
+    A low value is used per square, because players also cast while jumping.
+    Squares without casts take the weighted average of the ones around them.
+    """
+    if not cells:
+        return []
+    pad = 3
+    x0, y0 = min(x for x, _ in cells) - pad, min(y for _, y in cells) - pad
+    shape = (max(x for x, _ in cells) - x0 + pad + 1, max(y for _, y in cells) - y0 + pad + 1)
+    total, weight = np.zeros(shape), np.zeros(shape)
+    for (x, y), heights in seen.items():
+        if (x, y) in cells and heights:
+            total[x - x0, y - y0] = sorted(heights)[len(heights) // 4]
+            weight[x - x0, y - y0] = 1
+    if weight.sum() < 20:
+        return [[x, y, 0] for x, y in sorted(cells)]
+
+    def blur(a, sigma):
+        reach = int(3 * sigma)
+        k = np.exp(-0.5 * (np.arange(-reach, reach + 1) / sigma) ** 2)
+        for axis in (0, 1):
+            a = np.apply_along_axis(lambda row: np.convolve(row, k)[reach:-reach], axis, a)
+        return a
+
+    result, done = np.zeros(shape), np.zeros(shape, dtype=bool)
+    for sigma in (1.5, 3.5, 8, 25):  # look further away only where nothing is near
+        near = blur(weight, sigma)
+        use = ~done & (near > 0.35)
+        result[use] = (blur(total, sigma)[use] / near[use])
+        done |= use
+    result[~done] = np.median(total[weight > 0])
+    result = blur(result * 1.0, 1.0) / blur(np.ones(shape), 1.0)
+    values = {(x, y): result[x - x0, y - y0] / 100 for x, y in cells}
+    low, high = np.percentile(list(values.values()), [1, 99])
+    return [[x, y, round(float(min(max(h, low), high) - low), 2)] for (x, y), h in sorted(values.items())]
 
 
 def number(text):
@@ -114,7 +154,7 @@ class Store:
                 info["pairs"].add((r["player"], r["agent"]))
                 info["guns"][r["player_id"]] = (r["player"], r["agent"], r["weapons"].split(";"))
 
-        self.casts, lengths = [], []
+        self.casts, lengths, heights = [], [], defaultdict(lambda: defaultdict(list))
         for r in tables["abilities"]:
             x, y, info = number(r["x"]), number(r["y"]), self.rounds.get(self.key(r))
             if x is None or y is None or info is None:
@@ -128,6 +168,9 @@ class Store:
                 "player": r["player"], "player_id": r["player_id"], "agent": r["agent"], "ability": r["ability"],
                 "category": category(r["ability"]), "seconds": seconds, "time": time_of(seconds)})
             self.floor[r["map"]].add((int(x // 100), int(y // 100)))
+            z = number(r["z"])
+            if z is not None and re.sub(r"[^a-z]", "", r["ability"].lower()) not in AIRBORNE:
+                heights[r["map"]][(int(x // 100), int(y // 100))].append(z)
         self.kills = [r for r in tables["kills"] if r["round"]]
         for r in self.kills:
             for who in ("killer", "victim"):
@@ -141,6 +184,7 @@ class Store:
                 for r in csv.DictReader(f):
                     self.floor[r["map"]].add((int(r["x"]), int(r["y"])))
         self.floor = {name: tidy(cells) or cells for name, cells in self.floor.items()}
+        self.ground = {name: ground(cells, heights[name]) for name, cells in self.floor.items()}
         # Only draw aim lines if the numbers really are directions (length about 1)
         good = sum(0.9 < n < 1.1 for n in lengths)
         self.aim_ok = bool(lengths) and good / len(lengths) > 0.9
@@ -204,7 +248,7 @@ class Store:
             "spots": find_spots(casts, len(chosen)), "spot_radius": SPOT_RADIUS,
             "timeline": timeline(c["seconds"] for c in in_rounds
                                  if all(not f.get(n) or c[n] == f[n] for n in everything)),
-            "floor": sorted(self.floor.get(f.get("map"), ())), "aim_ok": self.aim_ok,
+            "floor": self.ground.get(f.get("map"), []), "aim_ok": self.aim_ok,
             "choices": {n: choices(n) for n in ("agent", "player", "ability")},
             "patches": sorted({i["patch"] for i in self.rounds.values() if round_ok(i, ("patch",)) and i["patch"]}),
         }
