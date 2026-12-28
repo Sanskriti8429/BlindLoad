@@ -1,0 +1,350 @@
+"""BlindLoad parser: turns GRID match feeds into three simple tables.
+
+    rounds.csv     one row per team per round (money, loadout, buy type, result)
+    kills.csv      one row per kill (weapon, both positions, sides)
+    abilities.csv  one row per ability cast (position and aim direction)
+
+Usage:
+    python core/parse_match.py --series 2748743
+    python core/parse_match.py --series 2748743 2748744
+    python core/parse_match.py --find "Cloud9" --limit 5
+
+Output goes to data/processed/, which is git-ignored. NEVER commit it: the
+tables contain licensed match data. Each run replaces the previous tables.
+"""
+import argparse
+import csv
+import json
+from collections import Counter
+from datetime import datetime
+from pathlib import Path
+
+try:
+    from core.probe import default_data_dir, open_feed
+except ImportError:  # run as a script: python core/parse_match.py
+    from probe import default_data_dir, open_feed
+
+PROJECT = Path(__file__).resolve().parent.parent
+
+ROUND_COLS = [
+    "series_id", "session", "game_id", "map", "round", "team_id", "team", "side",
+    "money_start", "money_after_buy", "loadout_value", "buy_type", "won", "win_type",
+]
+KILL_COLS = [
+    "series_id", "session", "game_id", "map", "round", "occurred_at", "seconds_into_round",
+    "weapon", "weapon_from",
+    "killer_id", "killer", "killer_team_id", "killer_side", "killer_x", "killer_y", "killer_loadout",
+    "victim_id", "victim", "victim_team_id", "victim_side", "victim_x", "victim_y",
+]
+ABILITY_COLS = [
+    "series_id", "session", "game_id", "map", "round", "occurred_at", "seconds_into_round",
+    "player_id", "player", "team_id", "side", "ability", "x", "y", "z",
+    "aim_x", "aim_y", "aim_z", "position_from", "quality",
+]
+
+
+def buy_type(round_no, loadout):
+    """Label a team's buy from its total loadout value after the buy phase.
+
+    Common community cut-offs, not official ones. Adjust with a coach's input.
+    """
+    if round_no in (1, 13):
+        return "pistol"
+    if loadout is None:
+        return ""
+    if loadout < 5000:
+        return "eco"
+    if loadout < 10000:
+        return "light"
+    if loadout < 20000:
+        return "half"
+    return "full"
+
+
+def seconds_between(start, end):
+    if not start or not end:
+        return ""
+    def parse(t):
+        return datetime.fromisoformat(t.replace("Z", "+00:00"))
+    return round((parse(end) - parse(start)).total_seconds(), 2)
+
+
+def dig(obj, *keys):
+    for k in keys:
+        obj = obj.get(k) if isinstance(obj, dict) else None
+    return obj
+
+
+def load_supplement(path):
+    """Ability casts keyed by the id of the matching GRID event."""
+    if not path.exists():
+        return {}
+    casts = {}
+    with open_feed(path) as f:
+        for line in f:
+            if line.strip():
+                c = json.loads(line)
+                if c.get("grid_event_id"):
+                    casts[c["grid_event_id"]] = c
+    return casts
+
+
+class SeriesParser:
+    def __init__(self, series_id, casts=None):
+        self.series_id = series_id
+        self.casts = casts or {}
+        self.session = 0
+        self.rounds, self.kills, self.abilities = {}, [], []
+        self.rolled_back = 0
+        self.final = {}  # session -> last full state
+        self.reset()
+
+    def reset(self):
+        self.session += 1
+        self.game_id = None
+        self.round_no = None
+        self.live_since = None
+        self.maps, self.team_names = {}, {}
+        self.damage = {}  # (game, round, attacker, victim) -> last damage source
+
+    # ---- helpers
+    def base(self, at):
+        return {
+            "series_id": self.series_id, "session": self.session, "game_id": self.game_id,
+            "map": self.maps.get(self.game_id, ""), "round": self.round_no, "occurred_at": at,
+            "seconds_into_round": seconds_between(self.live_since, at),
+        }
+
+    def round_row(self, team_id):
+        key = (self.session, self.game_id, self.round_no, team_id)
+        return self.rounds.setdefault(key, dict.fromkeys(ROUND_COLS, "") | {
+            "series_id": self.series_id, "session": self.session, "game_id": self.game_id,
+            "round": self.round_no, "team_id": team_id})
+
+    def locate(self, ev):
+        """Update the current game and round from what this event touched."""
+        games = dig(ev, "seriesStateDelta", "games") or []
+        if games and games[-1].get("id"):
+            if games[-1]["id"] != self.game_id:
+                self.game_id, self.round_no, self.live_since = games[-1]["id"], None, None
+            numbers = [s["sequenceNumber"] for s in games[-1].get("segments") or []
+                       if s.get("sequenceNumber") is not None and s.get("type", "round") == "round"]
+            if numbers and max(numbers) != self.round_no:
+                self.round_no, self.live_since = max(numbers), None
+
+    def read_state(self, state):
+        for team in state.get("teams") or []:
+            if team.get("name"):
+                self.team_names[team["id"]] = team["name"]
+        for game in state.get("games") or []:
+            if dig(game, "map", "name"):
+                self.maps[game["id"]] = game["map"]["name"]
+
+    def economy(self, state, after_buy):
+        if self.round_no is None:
+            return
+        for game in state.get("games") or []:
+            if game["id"] != self.game_id:
+                continue
+            for team in game.get("teams") or []:
+                row = self.round_row(team["id"])
+                row["side"] = team.get("side") or row["side"]
+                if after_buy:
+                    row["money_after_buy"] = team.get("money", "")
+                    row["loadout_value"] = team.get("loadoutValue", "")
+                else:
+                    row["money_start"] = team.get("money", "")
+
+    # ---- events
+    def handle(self, env, ev):
+        kind, at = ev.get("type", ""), env.get("occurredAt")
+        if kind == "grid-started-feed":
+            if self.final.get(self.session):  # a second recording in the same file
+                self.reset()
+            return
+        if kind == "series-!started-game":
+            self.drop_game(dig(ev, "target", "id"))
+            return
+        self.locate(ev)
+        state = ev.get("seriesState") or {}
+        if ev.get("includesFullState") and state:
+            self.read_state(state)
+            self.final[self.session] = state
+
+        if kind == "round-started-freezetime":
+            self.economy(state, after_buy=False)
+        elif kind == "round-ended-freezetime":
+            self.live_since = at
+            self.economy(state, after_buy=True)
+        elif kind == "team-won-round" and self.round_no is not None:
+            winner = ev["actor"]["id"]
+            for key, row in self.rounds.items():
+                if key[:3] == (self.session, self.game_id, self.round_no):
+                    row["won"] = 1 if key[3] == winner else 0
+                    row["win_type"] = dig(ev, "actor", "state", "round", "winType") or ""
+        elif kind == "player-damaged-player":
+            sources = dig(ev, "actor", "stateDelta", "round", "damageDealtSources") or []
+            name = dig(sources[-1], "source", "name") if sources else None
+            if name:
+                self.damage[(self.game_id, self.round_no, ev["actor"]["id"], ev["target"]["id"])] = name
+        elif kind == "player-killed-player":
+            self.add_kill(at, ev)
+        elif kind == "player-used-ability":
+            self.add_ability(at, ev)
+
+    def add_kill(self, at, ev):
+        row = self.base(at)
+        for role, who in (("killer", ev["actor"]), ("victim", ev["target"])):
+            st = who.get("state") or {}
+            row |= {
+                f"{role}_id": who.get("id"), role: st.get("name", ""),
+                f"{role}_team_id": st.get("teamId", ""), f"{role}_side": st.get("side", ""),
+                f"{role}_x": dig(st, "game", "position", "x"),
+                f"{role}_y": dig(st, "game", "position", "y"),
+            }
+        row["killer_loadout"] = dig(ev, "actor", "state", "game", "loadoutValue")
+        weapons = list(dig(ev, "actor", "stateDelta", "round", "weaponKills") or {})
+        row["weapon"], row["weapon_from"] = (weapons[0], "kill") if len(weapons) == 1 else ("", "")
+        row["_damage"] = self.damage  # looked up at the end: damage can arrive after the kill
+        self.kills.append(row)
+
+    def add_ability(self, at, ev):
+        st = dig(ev, "actor", "state") or {}
+        cast = self.casts.get(ev.get("id"))
+        exact = dig(cast, "interpolated", "position")
+        pos = exact or dig(st, "game", "position") or {}
+        aim = dig(cast, "interpolated", "view") or {}
+        self.abilities.append(self.base(at) | {
+            "player_id": ev["actor"].get("id"), "player": st.get("name", ""),
+            "team_id": st.get("teamId", ""), "side": st.get("side", ""),
+            "ability": dig(cast, "ability") or dig(ev, "target", "state", "name") or dig(ev, "target", "id"),
+            "x": pos.get("x"), "y": pos.get("y"), "z": pos.get("z"),
+            "aim_x": aim.get("x"), "aim_y": aim.get("y"), "aim_z": aim.get("z"),
+            "position_from": "supplement" if exact else "feed", "quality": dig(cast, "quality") or "",
+        })
+
+    def drop_game(self, game_id):
+        """An abandoned map was rolled back: forget everything from it."""
+        def keep(row):
+            return not (row["session"] == self.session and row["game_id"] == game_id)
+        self.rounds = {k: r for k, r in self.rounds.items() if keep(r)}
+        self.kills = [r for r in self.kills if keep(r)]
+        self.abilities = [r for r in self.abilities if keep(r)]
+        self.rolled_back += 1
+        if self.game_id == game_id:
+            self.game_id = self.round_no = self.live_since = None
+
+    def finish(self):
+        for row in self.rounds.values():
+            row["map"] = self.maps.get(row["game_id"], "")
+            row["team"] = self.team_names.get(row["team_id"], "")
+            value = row["loadout_value"]
+            row["buy_type"] = buy_type(row["round"], None if value == "" else value)
+        for row in self.kills:
+            damage = row.pop("_damage")
+            if not row["weapon"]:
+                src = damage.get((row["game_id"], row["round"], row["killer_id"], row["victim_id"]))
+                row["weapon"], row["weapon_from"] = (src, "last_damage") if src else ("unknown", "")
+        return self
+
+    def warnings(self):
+        """Compare our tables with the final score GRID recorded."""
+        out = []
+        for session, state in self.final.items():
+            if state.get("valid") is False:
+                out.append(f"session {session}: GRID marked this series invalid")
+            known = {g["id"] for g in state.get("games") or []}
+            extra = {r["game_id"] for r in self.rounds.values() if r["session"] == session} - known
+            if extra:
+                out.append(f"{len(extra)} map(s) in our table are not in GRID's final result")
+            for game in state.get("games") or []:
+                ours = Counter(r["team_id"] for r in self.rounds.values()
+                               if (r["session"], r["game_id"]) == (session, game["id"]) and r["won"] == 1)
+                for team in game.get("teams") or []:
+                    if ours[team["id"]] != team.get("score", 0):
+                        out.append(f"{dig(game, 'map', 'name')}: {self.team_names.get(team['id'])} "
+                                   f"won {ours[team['id']]} rounds in our table, GRID says {team.get('score')}")
+        for name, rows in (("rounds", self.rounds.values()), ("kills", self.kills), ("abilities", self.abilities)):
+            n = sum(1 for r in rows if r["round"] is None or not r["game_id"])
+            if n:
+                out.append(f"{n} {name} rows have no round or game")
+        n = sum(1 for r in self.rounds.values() if r["loadout_value"] == "" or r["money_start"] == "")
+        if n:
+            out.append(f"{n} round rows are missing money or loadout")
+        return out
+
+
+def parse_series(root, series_id):
+    parser = SeriesParser(series_id, load_supplement(root / "val-ability-supplements" / f"{series_id}.jsonl.zst"))
+    with open_feed(root / "val" / f"events_{series_id}_grid.jsonl.zst") as f:
+        for line in f:
+            if line.strip():
+                env = json.loads(line)
+                for ev in env.get("events", []):
+                    parser.handle(env, ev)
+    return parser.finish()
+
+
+def find_series(root, text, limit):
+    with open(root / "val" / "series.csv", newline="", encoding="utf-8") as f:
+        hits = [r["series_id"] for r in csv.DictReader(f)
+                if text.lower() in f"{r['event']} {r['stage']} {r['teams']}".lower()]
+    print(f"{len(hits)} matches contain '{text}', using {min(limit, len(hits))}")
+    return hits[:limit]
+
+
+def main():
+    ap = argparse.ArgumentParser(description="BlindLoad match parser")
+    ap.add_argument("--series", nargs="+", default=[], help="one or more GRID series ids")
+    ap.add_argument("--find", help="pick matches whose event, stage or teams contain this text")
+    ap.add_argument("--limit", type=int, default=5, help="most matches to take with --find")
+    ap.add_argument("--data-dir", default=default_data_dir())
+    ap.add_argument("--out", default=str(PROJECT / "data" / "processed"))
+    args = ap.parse_args()
+
+    root = Path(args.data_dir)
+    if not (root / "val").exists():
+        raise SystemExit(f"No match data found in {root}. See 'Get the hackathon data' in README.md.")
+    ids = args.series + (find_series(root, args.find, args.limit) if args.find else [])
+    if not ids:
+        raise SystemExit("Choose matches with --series ID or --find TEXT")
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    totals, sources, buys = Counter(), Counter(), Counter()
+    tables = (("rounds", ROUND_COLS), ("kills", KILL_COLS), ("abilities", ABILITY_COLS))
+    files = {name: open(out / f"{name}.csv", "w", newline="", encoding="utf-8") for name, _ in tables}
+    try:
+        writers = {name: csv.DictWriter(files[name], cols) for name, cols in tables}
+        for w in writers.values():
+            w.writeheader()
+        for sid in dict.fromkeys(ids):
+            if not (root / "val" / f"events_{sid}_grid.jsonl.zst").exists():
+                print(f"{sid}: no such match file, skipped")
+                continue
+            p = parse_series(root, sid)
+            for name, rows in (("rounds", p.rounds.values()), ("kills", p.kills), ("abilities", p.abilities)):
+                rows = list(rows)
+                writers[name].writerows(rows)
+                totals[name] += len(rows)
+            sources.update(r["weapon_from"] or "unknown" for r in p.kills)
+            buys.update(r["buy_type"] or "missing" for r in p.rounds.values())
+            print(f"{sid}: {len(p.rounds)} team-rounds, {len(p.kills)} kills, {len(p.abilities)} abilities"
+                  + (f", {p.rolled_back} abandoned map(s) removed" if p.rolled_back else ""))
+            problems = p.warnings()
+            for w in problems:
+                print(f"   CHECK: {w}")
+            if not problems:
+                print("   OK: round wins match GRID's final score")
+    finally:
+        for f in files.values():
+            f.close()
+
+    print(f"\nSaved to {out}")
+    print("Rows:", dict(totals))
+    print("Weapon found from:", dict(sources))
+    print("Buy types:", dict(buys))
+
+
+if __name__ == "__main__":
+    main()

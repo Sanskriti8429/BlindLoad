@@ -2,6 +2,9 @@
 # Licensed data and anything derived from it: NEVER commit
 # (GRID data is licensed for hackathon use only)
 # =============================================================
+# The hackathon data repo, if it ever ends up inside the project folder
+stl-hackathon-2026-grid-starter/
+
 data/raw/
 data/grid/
 data/processed/

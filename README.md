@@ -160,13 +160,41 @@ pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-### 4. Add the data
+### 4. Get the hackathon data (kept outside this repo)
 
-Place your licensed data files in `data/raw/`. This folder is git-ignored. Do not commit data.
+Clone the official data repository **next to** this project, never inside it:
+
+```
+hackathon/
+  stl-hackathon-2026-grid-starter/   <- data repo (never commit it)
+  blindload/                         <- this project
+```
+
+```bash
+git clone --filter=blob:none --sparse https://github.com/cloud9esports/stl-hackathon-2026-grid-starter.git
+cd stl-hackathon-2026-grid-starter
+git sparse-checkout set val val-ability-supplements meta
+cd ../blindload
+```
+
+Point the code at it (default is `../stl-hackathon-2026-grid-starter`):
+
+```bash
+export STL_DATA_DIR=../stl-hackathon-2026-grid-starter      # macOS / Linux
+$env:STL_DATA_DIR = "..\stl-hackathon-2026-grid-starter"    # Windows PowerShell
+```
+
+Feeds are Zstandard-compressed JSON Lines (`.jsonl.zst`) and are read as a stream. Do not decompress them to disk.
 
 ### 5. Check the data fields
 
-Before building anything on top of the data, confirm that the fields the project depends on actually exist: weapon per kill, player positions, and economy values. A probe script for this is planned at `core/probe.py`.
+Confirm the fields the project depends on (weapon per kill, positions, money) exist in a real match:
+
+```bash
+python core/probe.py --series 2748743
+```
+
+The probe prints field paths and types only, not values.
 
 ### 6. Run the API
 
@@ -190,11 +218,12 @@ npm run dev
 
 ## Data and licensing
 
-This project uses official esports data from GRID, provided for the hackathon.
+This project uses official VALORANT match data recorded by GRID, provided through the Sky's The Limit 2026 hackathon data repository.
 
-- The data is licensed for **hackathon use only**. No redistribution, no commercial use.
-- Raw data and anything derived from it (Parquet files, DuckDB databases, trained models) are excluded by `.gitignore` and must never be committed, included in Docker images, or served from a public demo.
-- A public demo may serve predictions and coarse aggregates only. Confirm with the organizers whether aggregated tables are acceptable.
+- The data is licensed for building this hackathon project, during the hackathon. No redistribution, no commercial use (including betting), and no use in other projects afterwards.
+- The data is **not** part of this repository. Judges and users get it from the official data repository (see [Getting started](#getting-started)).
+- Raw feeds, decompressed copies and extracts built from them (Parquet, DuckDB, CSV, caches, copies of `meta/`) are excluded by `.gitignore` and are never committed.
+- Code, charts, screenshots and aggregate results may be committed. Trained models are kept out of git to stay on the safe side.
 - No Riot artwork is used. Map views are drawn from data-derived grids.
 
 ---

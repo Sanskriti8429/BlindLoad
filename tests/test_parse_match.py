@@ -1,0 +1,121 @@
+"""Tests for the parser. All match data here is invented."""
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+zstandard = pytest.importorskip("zstandard")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from core.parse_match import buy_type, parse_series  # noqa: E402
+
+
+class Feed:
+    def __init__(self):
+        self.envs, self.n, self.games = [], 0, []
+
+    def add(self, kind, actor=None, target=None, delta=None, full=False):
+        self.n += 1
+        ev = {"id": f"ev{self.n}", "type": kind, "actor": actor or {}, "target": target or {},
+              "seriesStateDelta": delta or {}, "includesFullState": full,
+              "seriesState": json.loads(json.dumps(self.state())) if full else {}}
+        self.envs.append({"occurredAt": f"2025-01-01T00:{self.n // 60:02}:{self.n % 60:02}.000Z", "events": [ev]})
+        return ev["id"]
+
+    def state(self):
+        return {"valid": True, "teams": [{"id": "A", "name": "Alpha"}, {"id": "B", "name": "Beta"}], "games": self.games}
+
+    def start(self, gid):
+        self.games.append({"id": gid, "map": {"name": "haven"}, "teams": [
+            {"id": "A", "side": "attacker", "money": 4000, "loadoutValue": 1000, "score": 0},
+            {"id": "B", "side": "defender", "money": 4000, "loadoutValue": 1000, "score": 0}]})
+        self.add("series-started-game", target={"id": gid}, delta={"games": [{"id": gid}]}, full=True)
+
+    def round(self, gid, no, loadout, weapon="vandal", damage_after=False):
+        d = {"games": [{"id": gid, "segments": [{"id": f"r{no}", "type": "round", "sequenceNumber": no}]}]}
+        self.add("game-started-round", delta=d, full=True)
+        self.add("round-started-freezetime", delta=d, full=True)
+        self.games[-1]["teams"][0].update(loadoutValue=loadout, money=100)
+        self.add("round-ended-freezetime", delta=d, full=True)
+        p = lambda i, t, s, x: {"id": i, "state": {"name": i, "teamId": t, "side": s, "game": {"position": {"x": x, "y": 2.0}, "loadoutValue": 3900}}}
+        cast = self.add("player-used-ability", p("a1", "A", "attacker", 5.0), {"id": "t", "state": {"name": "smoke"}}, {"games": [{"id": gid}]})
+        killer = p("a1", "A", "attacker", 10.0)
+        killer["stateDelta"] = {"round": {"weaponKills": {weapon: 1} if weapon else {}}}
+        hit = p("a1", "A", "attacker", 10.0)
+        hit["stateDelta"] = {"round": {"damageDealtSources": [{"source": {"name": "grenade"}}]}}
+        acts = [("player-damaged-player", hit), ("player-killed-player", killer)]
+        for kind, who in reversed(acts) if damage_after else acts:
+            self.add(kind, who, p("b1", "B", "defender", 20.0), d)
+        self.games[-1]["teams"][0]["score"] += 1
+        self.add("team-won-round", {"id": "A", "state": {"round": {"winType": "opponentEliminated"}}}, delta=d)
+        self.add("game-ended-round", delta=d, full=True)
+        return cast
+
+
+def write(path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zstandard.open(path, "wt", encoding="utf-8") as f:
+        f.writelines(json.dumps(r) + "\n" for r in rows)
+
+
+def run(tmp_path, feed, casts=()):
+    write(tmp_path / "val" / "events_1_grid.jsonl.zst", feed.envs)
+    write(tmp_path / "val-ability-supplements" / "1.jsonl.zst", casts)
+    return parse_series(tmp_path, "1")
+
+
+def test_rounds_kills_and_abilities(tmp_path):
+    f = Feed()
+    f.start("g1")
+    cast = f.round("g1", 1, 3000)
+    f.round("g1", 2, 21000, weapon=None, damage_after=True)
+    p = run(tmp_path, f, [{"grid_event_id": cast, "ability": "smoke", "quality": "ok", "interpolated": {
+        "position": {"x": 7.0, "y": 8.0, "z": 9.0}, "view": {"x": 1.0, "y": 0.0, "z": 0.0}}}])
+    a1, a2 = [r for r in p.rounds.values() if r["team"] == "Alpha"]
+    assert (a1["buy_type"], a1["won"], a1["money_start"], a1["money_after_buy"]) == ("pistol", 1, 4000, 100)
+    assert (a2["round"], a2["buy_type"], a2["map"], a2["loadout_value"]) == (2, "full", "haven", 21000)
+    assert [(k["weapon"], k["weapon_from"], k["round"]) for k in p.kills] == [("vandal", "kill", 1), ("grenade", "last_damage", 2)]
+    assert (p.kills[0]["killer_x"], p.kills[0]["victim_x"], p.kills[0]["seconds_into_round"]) == (10.0, 20.0, 3.0)
+    assert [(a["x"], a["position_from"]) for a in p.abilities] == [(7.0, "supplement"), (5.0, "feed")]
+    assert p.warnings() == []
+
+
+def test_abandoned_map_is_removed(tmp_path):
+    f = Feed()
+    f.start("bad")
+    f.round("bad", 1, 3000)
+    f.games.clear()
+    f.add("series-!started-game", target={"id": "bad"}, full=True)
+    f.start("good")
+    f.round("good", 1, 3000)
+    p = run(tmp_path, f)
+    assert p.rolled_back == 1
+    assert {r["game_id"] for r in [*p.rounds.values(), *p.kills, *p.abilities]} == {"good"}
+    assert p.warnings() == []
+
+
+def test_second_session_is_kept_apart(tmp_path):
+    f = Feed()
+    f.add("grid-started-feed")
+    f.start("g1")
+    f.round("g1", 1, 3000)
+    f.games = []
+    f.add("grid-started-feed")
+    f.start("g2")
+    f.round("g2", 1, 3000)
+    p = run(tmp_path, f)
+    assert {(k["session"], k["game_id"]) for k in p.kills} == {(1, "g1"), (2, "g2")}
+    assert p.warnings() == []
+
+
+def test_mismatch_is_reported(tmp_path):
+    f = Feed()
+    f.start("g1")
+    f.round("g1", 1, 3000)
+    f.envs = [e for e in f.envs if e["events"][0]["type"] != "team-won-round"]
+    assert any("GRID says 1" in w for w in run(tmp_path, f).warnings())
+
+
+def test_buy_type():
+    assert [buy_type(5, v) for v in (4999, 5000, 10000, 20000)] == ["eco", "light", "half", "full"]
+    assert buy_type(13, 4000) == "pistol"
