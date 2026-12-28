@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.server import make_handler  # noqa: E402
-from app.utility import MissingData, Store, category, ground, side_of, tidy, time_of, timeline  # noqa: E402
+from app.utility import MissingData, Store, category, ground, landmarks, side_of, tidy, time_of, timeline  # noqa: E402
 from core.parse_match import ABILITY_COLS, KILL_COLS, LOADOUT_COLS, ROUND_COLS  # noqa: E402
 
 
@@ -120,3 +120,12 @@ def test_ground_follows_cast_heights():
     h = {(x, y): z for x, y, z in ground(cells, seen)}
     assert h[(3, 6)] < 0.2 and 2.8 < h[(27, 6)] < 3.2  # jumps (400, 900) are ignored
     assert {z for _, _, z in ground(cells, {})} == {0}
+
+
+def test_landmarks_find_starts_and_sites():
+    near = [(d, 0) for d in range(-300, 301, 100)]
+    rows = [("attacker", 100, 100)] * 9 + [("defender", 9000, 0)] * 9 + [("attacker", 5000, 5000)]
+    rows += [("spike", 4000 + x, 3000) for x, _ in near] + [("spike", 4000 + x, -3000) for x, _ in near] + [("spike", 0, 9999)]
+    found = landmarks(rows)
+    assert [(p["kind"], p["x"]) for p in found[:2]] == [("attacker", 100), ("defender", 9000)]
+    assert sorted(p["y"] for p in found[2:]) == [-3000, 3000]

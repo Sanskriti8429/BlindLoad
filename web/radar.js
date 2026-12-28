@@ -31,7 +31,7 @@ async function go(i) {
   const res = await fetch("/api/radar/expect?" + new URLSearchParams({ game: $("game").value, team: $("team").value, round: r.round, buy: r.forecast?.pick || "" }));
   if (mine !== asked || !res.ok) return;
   expected = await res.json();
-  world?.ground(expected.floor);
+  setGround(expected.floor, match.map);
   tell();
   listSpots(expected.spots, s => `Mostly ${title(s.ability)} (${title(s.agent)}), ${whenText(s.when)}.`, draw);
   explain($("spots"));

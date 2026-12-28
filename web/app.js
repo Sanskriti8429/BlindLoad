@@ -1,6 +1,6 @@
 "use strict";
 const TOP = ["team", "category", "map", "side"];
-const MORE = ["agent", "player", "ability", "buy", "patch"];
+const MORE = ["agent", "player", "ability", "comp", "buy", "patch"];
 let options, data, time = "", style = "dots", turns = 0, view = [], asked = 0;
 const nameOf = (id, v) => id === "player" ? v : title(v);
 
@@ -30,12 +30,13 @@ async function load() {
     fill(id, [["", "Any"], ...list], now);
   }
   fill("patch", [["", "Any"], ...data.patches.map(p => [p, p])], $("patch").value);
+  fillComps(data.comps);
   lit($("buy"));
   stopPlaying();
   $("tip").hidden = true;
   tell();
   remember([...TOP, ...MORE]);
-  world?.ground(data.floor);
+  setGround(data.floor, $("map").value);
   show();
 }
 
@@ -148,8 +149,8 @@ async function start() {
   fillMaps(given.get("map"));
   fill("side", SIDES, given.get("side"));
   fill("buy", BUYS, given.get("buy"));
-  for (const id of ["agent", "player", "ability", "patch"]) fill(id, [["", "Any"]]);
-  $("team").onchange = () => { fillMaps($("map").value); for (const id of ["agent", "player", "ability"]) $(id).value = ""; load(); };
+  for (const id of ["agent", "player", "ability", "comp", "patch"]) fill(id, [["", "Any"]]);
+  $("team").onchange = () => { fillMaps($("map").value); for (const id of ["agent", "player", "ability", "comp"]) $(id).value = ""; load(); };
   $("category").onchange = () => { for (const id of ["agent", "ability"]) $(id).value = ""; load(); };
   for (const id of ["map", "side", ...MORE]) $(id).onchange = load;
   $("clear").onclick = () => { for (const id of MORE) $(id).value = ""; time = ""; load(); };
@@ -158,6 +159,7 @@ async function start() {
   $("rotate").onclick = () => {
     if (world) return world.rotate();
     turns = (turns + 1) % 4; $("tip").hidden = true; draw(); };
+  foldFilters();
   startMap(draw, e => { if (data) hover(e); });
   load();
 }

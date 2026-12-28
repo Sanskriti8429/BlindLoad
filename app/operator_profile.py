@@ -26,16 +26,21 @@ def forward_check(store, map_name):
 
 def profile(store, f):
     gun = f.get("weapon") if f.get("weapon") in GUNS else "operator"
-    rounds = {k: i for k, i in store.rounds.items() if store.fits(i, f)}
-    holders = {k: {pid: who for pid, who in i["guns"].items() if gun in who[2]} for k, i in rounds.items()}
+    player, agent = f.get("player"), f.get("agent")
+    def chosen(who):
+        return (not player or who[0] == player) and (not agent or who[1] == agent)
+    matching = {k: i for k, i in store.rounds.items() if store.fits(i, f)}
+    owners = [who for i in matching.values() for who in i["guns"].values() if gun in who[2]]
+    rounds = {k: i for k, i in matching.items() if any(chosen(who) for who in i["guns"].values())} if player or agent else matching
+    holders = {k: {pid: who for pid, who in i["guns"].items() if gun in who[2] and chosen(who)} for k, i in rounds.items()}
     held = {k: h for k, h in holders.items() if h}
     full = [k for k, i in rounds.items() if i["buy"] == "full"]
 
     who, agents = Counter(), defaultdict(Counter)
     for h in held.values():
-        for player, agent, _ in h.values():
-            who[player] += 1
-            agents[player][agent] += 1
+        for name, played, _ in h.values():
+            who[name] += 1
+            agents[name][played] += 1
 
     first = {}
     for r in store.kills:
@@ -58,7 +63,7 @@ def profile(store, f):
         base = (r["series_id"], r["session"], r["game_id"], r["round"])
         k, v = base + (r["killer_team_id"],), base + (r["victim_team_id"],)
         seconds, opening = number(r["seconds_into_round"]), first[base] is r
-        if k in rounds and r["weapon"] == gun:
+        if k in rounds and r["weapon"] == gun and chosen((r["killer"], r["killer_agent"])):
             kills += 1
             opening_kills += opening
             later += r["killer_id"] not in holders[k]
@@ -107,6 +112,10 @@ def profile(store, f):
         "full_with": {"won": sum(rounds[k]["won"] for k in full if k in held), "of": sum(k in held for k in full)},
         "full_without": {"won": sum(rounds[k]["won"] for k in without), "of": len(without)},
         "forward": forward, "forward_note": note,
+        "choices": {n: [{"value": v, "count": c} for v, c in Counter(
+            w[j] for w in owners if not other or w[1 - j] == other).most_common()]
+            for j, (n, other) in enumerate((("player", agent), ("agent", player)))},
+        "comps": store.comps(f),
         "timeline": timeline(m["seconds"] for m in marks),
         "marks": marks if f.get("map") else [],
         "spots": find_spots(seen, len(held)) if f.get("map") else [],

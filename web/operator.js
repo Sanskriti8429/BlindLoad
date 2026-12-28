@@ -1,5 +1,5 @@
 "use strict";
-const FILTERS = ["team", "weapon", "map", "side", "buy", "patch"];
+const FILTERS = ["team", "weapon", "map", "side", "player", "agent", "comp", "buy", "patch"];
 const SPAN = { early: "First 20 seconds", mid: "20 to 40 seconds", late: "After 40 seconds" };
 let options, data, time = "", turns = 0, view = [], asked = 0;
 
@@ -23,6 +23,12 @@ async function load() {
   if (mine !== asked) return;
   data = fresh;
   fill("patch", [["", "Any"], ...data.patches.map(p => [p, p])], $("patch").value);
+  for (const id of ["player", "agent"]) {
+    const kept = $(id).value, list = data.choices[id].map(c => [c.value, `${id === "agent" ? title(c.value) : c.value} (${c.count})`]);
+    if (kept && !list.some(([v]) => v === kept)) list.unshift([kept, `${id === "agent" ? title(kept) : kept} (0)`]);
+    fill(id, [["", "Any"], ...list], kept);
+  }
+  fillComps(data.comps);
   lit($("buy"));
   time = "";
   stopPlaying();
@@ -30,7 +36,7 @@ async function load() {
   tell();
   explain($("short"), $("facts"), $("spots"));
   remember(FILTERS);
-  world?.ground(data.floor);
+  setGround(data.floor, $("map").value);
   world?.show({ spots: data.spots, radius: data.spot_radius, amount: shown,
     points: data.marks });
   $("legend").hidden = !data.floor.length;
@@ -50,7 +56,7 @@ function fact(heading) {
 function row(box, name, n, of) {
   const r = make(box, "div", "row");
   make(r, "span", "", name);
-  make(r, "span", "", `${n} of ${of}`);
+  make(r, "span", "", of ? `${percent(n, of)}%, ${n} of ${of}` : "not seen");
   make(make(r, "div", "bar"), "i").style.width = percent(n, of) + "%";
 }
 
@@ -75,7 +81,10 @@ function tell() {
   for (const p of d.players) row(who, `${p.player} (${p.agents.map(title).join(", ")})`, p.rounds, d.held);
   if (d.changes.of) make(who, "p", "", `Changed hands in ${d.changes.n} of ${plural(d.changes.of, "back-to-back round")} with it.`);
 
-  const push = fact("How often the holder plays forward");
+  const push = fact("Forward or patient?");
+  const [early, middle] = d.forward;
+  if (early?.of >= 3 && middle?.of >= 3)
+    make(push, "p", "", `${lead.player === d.players.at(-1).player || lead.rounds / d.held > 0.8 ? lead.player : "The holder"} plays forward ${percent(early.forward, early.of)}% of the time in the first 20 seconds, and ${percent(middle.forward, middle.of)}% from 20 to 40 seconds.`);
   if (d.forward.length) {
     for (const f of d.forward) row(push, SPAN[f.time], f.forward, f.of);
     make(push, "p", "note", "Out of rounds where we saw the holder in that time. Forward means over 5 metres past where defenders set up in the buy phase.");
@@ -142,13 +151,14 @@ async function start() {
   fillMaps(given.get("map"));
   fill("side", SIDES, given.get("side"));
   fill("buy", BUYS, given.get("buy"));
-  fill("patch", [["", "Any"]]);
-  $("team").onchange = () => { fillMaps($("map").value); load(); };
-  for (const id of ["weapon", "map", "side", "buy", "patch"]) $(id).onchange = load;
-  $("clear").onclick = () => { $("buy").value = $("patch").value = ""; load(); };
+  for (const id of ["player", "agent", "comp", "patch"]) fill(id, [["", "Any"]]);
+  $("team").onchange = () => { fillMaps($("map").value); for (const id of ["player", "agent", "comp"]) $(id).value = ""; load(); };
+  for (const id of FILTERS.slice(1)) $(id).onchange = load;
+  $("clear").onclick = () => { for (const id of FILTERS.slice(4)) $(id).value = ""; load(); };
   $("rotate").onclick = () => {
     if (world) return world.rotate();
     turns = (turns + 1) % 4; $("tip").hidden = true; draw(); };
+  foldFilters();
   startMap(draw, e => { if (data) hover(e); });
   load();
 }
