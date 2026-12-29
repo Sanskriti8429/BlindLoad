@@ -14,7 +14,7 @@ async function load(keep) {
   if (answer === undefined) return;
   data = answer;
   remember(["team", "map", "side"]);
-  setGround(data.floor, $("map").value);
+  await setGround(data.floor, $("map").value);
   const still = keep && data.players.some(p => p.id === keep);
   if (still) openPlayer(keep); else team();
 }

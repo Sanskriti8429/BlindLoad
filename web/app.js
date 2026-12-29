@@ -36,7 +36,7 @@ async function load() {
   $("tip").hidden = true;
   tell();
   remember([...TOP, ...MORE]);
-  setGround(data.floor, $("map").value);
+  await setGround(data.floor, $("map").value);
   show();
 }
 

@@ -73,7 +73,7 @@ function createWorld(stage) {
 
   // ---- the map, built once per map
   let arena = null, look = LOOKS.golden, floorCells = null, box = { cx: 0, cz: 0, w: 60, d: 60, size: 70 }, labelled = [], level = 1.9, dim = 0, wantDim = 0;
-  const heightAt = (X, Z) => arena ? arena.heightAt(X, Z) : 0, openAt = (X, Z) => !!arena && arena.openAt(X, Z);
+  const heightAt = (X, Z, near) => arena ? arena.heightAt(X, Z, near) : 0, openAt = (X, Z) => !!arena && arena.openAt(X, Z);
   function wearSky(name) {
     look = lookOf(name);
     scene.environment = sky.wear(look);
@@ -92,26 +92,26 @@ function createWorld(stage) {
     sun.shadow.bias = -0.0004; sun.shadow.normalBias = reach > 40 ? 0.06 : 0.025;
     renderer.shadowMap.needsUpdate = true;
   }
-  function buildGround(cells, name = "") {
-    if (cells === floorCells) return;
-    floorCells = cells;
+  function buildGround(shape) { // shape: what /api/shape gives, or null for just the sky
+    if (shape === floorCells) return;
+    floorCells = shape;
     if (arena) { scene.remove(arena.group); arena.dispose(); }
     arena = null;
-    if (!cells.length) { wake(); return; }
-    wearSky(name);
-    arena = buildArena(cells, look, kit);
+    if (!shape) { wake(); return; }
+    wearSky(shape.map);
+    arena = buildArena(shape, look, kit);
     box = arena.box;
     scene.add(arena.group);
-    arena.setWalls(level = 1.9);
+    arena.setWalls(level = 1.7);
     sky.shadowOf(box.cx, box.cz, box.size * 0.62);
-    lightOn(box.cx, 0, box.cz, box.size * 0.74);
+    lightOn(box.cx, box.middle, box.cz, box.size * 0.74);
     placeDust();
     fly("home", calm ? 0 : 2300, true);
     queueMicrotask(wake);
   }
 
   // ---- shapes used by the marks
-  const place = (x, y, lift = 0) => { const X = y / 100, Z = -x / 100; return new T.Vector3(X, heightAt(X, Z) + lift, Z); };
+  const place = (x, y, lift = 0, z) => { const X = y / 100, Z = -x / 100; return new T.Vector3(X, heightAt(X, Z, z === undefined || !arena ? undefined : z / 100 - arena.zero) + lift, Z); }; // z: game height, to choose between two floors
   const blue = new T.Color(0.08, 0.72, 1.5), hot = new T.Color(2.1, 0.22, 0.12), amber = new T.Color(1.7, 0.72, 0.10), pale = new T.Color(0.62, 0.78, 0.86);
   const glow = (extra = {}) => new T.MeshBasicMaterial({ transparent: true, blending: T.AdditiveBlending, depthWrite: false, toneMapped: true, fog: false, ...extra });
   const fan = new T.BufferGeometry(); // a beam lying on the floor, pointing along +x
@@ -150,6 +150,7 @@ function createWorld(stage) {
       tag.className = "name";
       tag.style.setProperty("--team", "#" + new T.Color(p.color).getHexString());
       tag.textContent = p.name;
+      if (p.agent) tag.append(Object.assign(document.createElement("small"), { textContent: p.agent }));
       labels.append(tag);
       stageGroup.add(f.root, ring);
       return [p.id, { f, ring, tag, color: new T.Color(p.color), at: new T.Vector3(), way: null, s: {} }];
@@ -162,7 +163,7 @@ function createWorld(stage) {
     for (const p of list) {
       const a = cast.get(p.id);
       if (!a) continue;
-      const to = place(p.x, p.y), jump = a.way === null || a.at.distanceTo(to) > 5;
+      const to = place(p.x, p.y, 0, p.z), jump = a.way === null || a.at.distanceTo(to) > 5;
       if (p.way !== null) a.turn = p.way;
       a.at.copy(to);
       if (jump) a.way = a.turn ?? 0;
@@ -252,14 +253,14 @@ function createWorld(stage) {
   // kind: "shot" { killer, victim, x, y, x2, y2 }, "cast" { player, x, y, ax, ay } or "blast" { x, y }
   function spark(kind, e, slow = 1) {
     if (kind === "shot") {
-      const k = cast.get(e.killer), from = place(e.x, e.y, 1.36 * size), to = place(e.x2, e.y2, 1.25 * size), dir = to.clone().sub(from).normalize();
+      const k = cast.get(e.killer), from = place(e.x, e.y, 1.36 * size, e.z), to = place(e.x2, e.y2, 1.25 * size, e.z2), dir = to.clone().sub(from).normalize();
       if (k) { k.f.root.updateWorldMatrix(true, true); FigureKit.muzzle(k.f, from); }
       streak(from, to, fire, 0.34 * slow);
       flash.position.copy(from); flash.intensity = filming ? 16 : 520; flash.userData.fade = 13 / slow;
       burst(from, 14, fire, 3 * size, 0.05 * size, 0.22 * slow, dir);
       burst(to, 34, blood, 2.6 * size, 0.045 * size, 0.6 * slow, dir);
       const v = cast.get(e.victim);
-      if (!filming) ripple(place(e.x2, e.y2), blood, 0.9 * slow, 1.5 * size);
+      if (!filming) ripple(place(e.x2, e.y2, 0, e.z2), blood, 0.9 * slow, 1.5 * size);
       if (v) burst(to, 22, v.color.clone().multiplyScalar(2.6), 1.6 * size, 0.05 * size, 1.1 * slow);
     } else if (kind === "cast") {
       const p = cast.get(e.player), color = p ? p.color.clone().multiplyScalar(1.8) : blue, at = place(e.x, e.y), hand = at.clone(); hand.y += 1.5 * size;
@@ -317,10 +318,10 @@ function createWorld(stage) {
     return ok;
   }
   function film(kill, u) { // u: seconds before (-) or after (+) the shot
-    const a = place(kill.x, kill.y), b = place(kill.x2, kill.y2), dir = new T.Vector3(b.x - a.x, 0, b.z - a.z), far = Math.max(dir.length(), 0.5);
+    const a = place(kill.x, kill.y, 0, kill.z), b = place(kill.x2, kill.y2, 0, kill.z2), dir = new T.Vector3(b.x - a.x, 0, b.z - a.z), far = Math.max(dir.length(), 0.5);
     dir.normalize();
     if (!filming) { before = now(); filming = { at: new T.Vector3(), to: new T.Vector3() }; grade.uniforms.cut.value = calm ? 0 : 1; flight = null; corners.updateGtaoMaterial({ radius: 0.7 }); lightOn((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2, Math.max(16, far * 0.62 + 9)); document.body.classList.add("filming"); }
-    const right = new T.Vector3(-dir.z, 0, dir.x), clear = sees(a.x, a.z, b.x, b.z);
+    const right = new T.Vector3(-dir.z, 0, dir.x), clear = sees(a.x, a.z, b.x, b.z, a.y, b.y);
     const back = roomy(a, dir.clone().negate(), 3.3), aside = roomy(a, right, 0.85), eye0 = a.clone().addScaledVector(dir, -Math.max(back, 0.9)).addScaledVector(right, aside);
     eye0.y += 2.0 + (back < 2 ? (2 - back) * 0.9 : 0) + 0.10 * Math.max(0, -u);
     const look0 = a.clone().lerp(b, Math.min(1, 7 / far)); look0.y += 1.35;
@@ -346,17 +347,13 @@ function createWorld(stage) {
     corners.updateGtaoMaterial({ radius: 2.2 });
     if (before) setCamera(before);
     grade.uniforms.cut.value = calm ? 0 : 0.7;
-    lightOn(box.cx, 0, box.cz, box.size * 0.74);
+    lightOn(box.cx, box.middle, box.cz, box.size * 0.74);
     wake();
   }
 
   // ---- blind spots: what can and can't be seen from one place on the floor
   const REACH = 38, HALF = 0.5;
-  function sees(ax, az, bx, bz) {
-    const n = Math.ceil(Math.hypot(bx - ax, bz - az) * 2.5);
-    for (let i = 1; i < n; i++) if (!openAt(ax + (bx - ax) * i / n, az + (bz - az) * i / n)) return false;
-    return true;
-  }
+  const sees = (ax, az, bx, bz, ya, yb) => !!arena && arena.sees(ax, az, bx, bz, ya, yb); // eye to head, over boxes and through openings
   let shade = new T.Group(), ghosts = [], reveal = null;
   scene.add(shade);
   function clearBlind() {
@@ -365,24 +362,28 @@ function createWorld(stage) {
     shade.traverse(m => { if (!m.isSkinnedMesh) { m.geometry?.dispose(); m.material?.dispose(); } });
     scene.remove(shade); scene.add(shade = new T.Group()); wake();
   }
-  function blind(x, y) {
+  function blind(x, y, z) {
     clearBlind();
-    const X = y / 100, Z = -x / 100, seen = new Map(), key = (i, j) => i * 4096 + j, pos = [], tint = [], n = REACH / HALF;
+    const X = y / 100, Z = -x / 100, Y = place(x, y, 0, z).y, seen = new Map(), key = (i, j) => i * 4096 + j, pos = [], tint = [], n = REACH / HALF;
     let lit = 0, dark = 0;
     const hidden = [];
     for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
       const px = X + i * HALF, pz = Z + j * HALF, d = Math.hypot(px - X, pz - Z);
-      if (d > REACH || !openAt(px, pz)) continue;
-      const ok = sees(X, Z, px, pz);
-      seen.set(key(i + n, j + n), ok);
-      if (ok) lit++; else { dark++; hidden.push([i, j, d, px, pz]); }
-      const a = px - HALF / 2, b = pz - HALF / 2, h = (p, q) => heightAt(p, q) + 0.09, c = a + HALF, e = b + HALF;
-      pos.push(a, h(a, b), b, a, h(a, e), e, c, h(c, e), e, a, h(a, b), b, c, h(c, e), e, c, h(c, b), b);
-      for (let k = 0; k < 6; k++) tint.push(ok ? 1 : 0, d);
+      if (d > REACH) continue;
+      const up = arena.upperAt(px, pz);
+      for (const y2 of [openAt(px, pz) ? heightAt(px, pz) : NaN, up]) { // a place can have two floors
+        if (Number.isNaN(y2)) continue;
+        const ok = d < 0.6 || sees(X, Z, px, pz, Y, y2), upper = y2 === up;
+        if (!upper || !seen.has(key(i + n, j + n))) seen.set(key(i + n, j + n), ok);
+        if (ok) lit++; else { dark++; hidden.push([i, j, d, px, pz, y2]); }
+        const a = px - HALF / 2, b = pz - HALF / 2, h = (p, q) => { const v = heightAt(p, q, y2); return (Math.abs(v - y2) < 0.5 && (openAt(p, q) || upper) ? v : y2) + 0.09; }, c = a + HALF, e = b + HALF;
+        pos.push(a, h(a, b), b, a, h(a, e), e, c, h(c, e), e, a, h(a, b), b, c, h(c, e), e, c, h(c, b), b);
+        for (let k = 0; k < 6; k++) tint.push(ok ? 1 : 0, d);
+      }
     }
     // hiding places: hidden floor right beside floor you can see, close enough to hurt
     const edge = hidden.filter(([i, j, d]) => d <= 26 && d > 2 && [[2, 0], [-2, 0], [0, 2], [0, -2]].some(([p, q]) => seen.get(key(i + p + n, j + q + n)))), spots = [];
-    for (const c of edge.sort((p, q) => p[2] - q[2])) if (spots.length < 8 && !spots.some(o => Math.hypot(o[3] - c[3], o[4] - c[4]) < 6) && arena.room(c[3], c[4]) > 0.4) spots.push(c);
+    for (const c of edge.sort((p, q) => p[2] - q[2])) if (spots.length < 8 && !spots.some(o => Math.hypot(o[3] - c[3], o[4] - c[4]) < 6) && (arena.room(c[3], c[4]) > 0.4 || Math.abs(c[5] - heightAt(c[3], c[4])) > 1)) spots.push(c);
     const g = new T.BufferGeometry();
     g.setAttribute("position", new T.Float32BufferAttribute(pos, 3)); g.setAttribute("tint", new T.Float32BufferAttribute(tint, 2));
     const carpet = new T.Mesh(g, new T.ShaderMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, uniforms: { grow: { value: calm ? 99 : 0 }, time: { value: 0 } },
@@ -399,18 +400,18 @@ function createWorld(stage) {
       f.mesh.material = new T.MeshBasicMaterial({ color: new T.Color(1.5, 0.16, 0.10), transparent: true, opacity: 0.0, depthWrite: true });
       f.mesh.material.userData = { gone: { value: 0 } };
       f.mesh.castShadow = false;
-      f.root.position.set(c[3], heightAt(c[3], c[4]), c[4]);
+      f.root.position.set(c[3], c[5], c[4]);
       f.root.rotation.y = Math.atan2(c[4] - Z, X - c[3]);
       f.far = c[2];
       shade.add(f.root);
       return f;
     });
     const eye = new T.Mesh(new T.RingGeometry(0.9, 1.25, 56).rotateX(-Math.PI / 2), glow({ color: amber.clone().multiplyScalar(1.6), side: T.DoubleSide, depthTest: false }));
-    eye.position.copy(place(x, y, 0.3));
+    eye.position.copy(place(x, y, 0.3, z));
     shade.add(eye);
     wantDim = 0.85;
     wake();
-    return { seen: lit, hidden: dark, reach: REACH, spots: spots.map(c => ({ x: -c[4] * 100, y: c[3] * 100, metres: Math.round(c[2]) })) };
+    return { seen: lit, hidden: dark, reach: REACH, spots: spots.map(c => ({ x: -c[4] * 100, y: c[3] * 100, metres: Math.round(c[2]), above: Math.round(c[5] - Y) })) };
   }
   // where a click lands on the floor, in game units; null when it misses
   const ray = new T.Vector3();
@@ -418,7 +419,9 @@ function createWorld(stage) {
     const r = canvas.getBoundingClientRect(), dir = ray.set((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2, 0.5).unproject(camera).sub(camera.position).normalize(), at = camera.position.clone();
     for (let i = 0; i < 6000 && at.y > -4; i++) {
       at.addScaledVector(dir, 0.2);
-      if (at.y < 40 && openAt(at.x, at.z) && at.y <= heightAt(at.x, at.z)) return { x: -at.z * 100, y: at.x * 100 };
+      if (at.y > 40) continue;
+      const y = heightAt(at.x, at.z, at.y);
+      if (at.y <= y && at.y > y - 1.2 && (openAt(at.x, at.z) || !Number.isNaN(arena?.upperAt(at.x, at.z) ?? NaN))) return { x: -at.z * 100, y: at.x * 100, z: (y + arena.zero) * 100 };
     }
     return null;
   }
@@ -599,7 +602,7 @@ function createWorld(stage) {
     const free = Math.max(0.3, (wide - panel) / Math.max(1, tall - topBar - bottomBar)), half = Math.tan(FOV * Math.PI / 360) * (tall - topBar - bottomBar) / tall;
     const turned = Math.abs(Math.sin(spin)) > 0.7, w = turned ? box.d : box.w, d = turned ? box.w : box.d;
     const lean = flat ? 0.0001 : 0.80, distance = 1.0 * Math.max((flat ? d : d * 0.86) / 2 / half, w / 2 / half / free) + (flat ? 0 : 6);
-    return { target: new T.Vector3(box.cx, 0, box.cz), radius: distance, polar: lean, angle: spin };
+    return { target: new T.Vector3(box.cx, box.middle || 0, box.cz), radius: distance, polar: lean, angle: spin };
   }
   let aim = "home"; // what the camera is on, kept when the window changes size
   function fly(to, time = 1200, arrive = false) {
@@ -667,7 +670,7 @@ function createWorld(stage) {
       controls.update();
     }
     camera.updateMatrixWorld();
-    const near = camera.position.distanceTo(filming ? filming.to : controls.target), want = filming ? 3.3 : near < 60 ? 2.6 : 1.9;
+    const near = camera.position.distanceTo(filming ? filming.to : controls.target), want = filming ? 3.3 : near < 55 ? 2.4 : 1.7;
     if (Math.abs(want - level) > 0.004) { level = filming ? want : level + (want - level) * (1 - Math.exp(-dt * 5)); if (arena?.setWalls(level)) renderer.shadowMap.needsUpdate = true; }
     dim += (wantDim - dim) * (1 - Math.exp(-dt * 5));
     kit.calm.value = dim * 0.62;
@@ -712,7 +715,7 @@ function createWorld(stage) {
   if (!arena) requestAnimationFrame(() => setTimeout(() => { if (!arena) { setCamera({ target: new T.Vector3(0, 0, 0), radius: 60, polar: 1.50, angle: 0.62 }); stage.classList.remove("arriving"); wake(); } }));
 
   return {
-    canvas, show, update, places, actors, moveActors, spark, spike, film, endFilm, blind, clearBlind, onFloor, clearLine: (x, y, x2, y2) => sees(y / 100, -x / 100, y2 / 100, -x2 / 100),
+    canvas, show, update, places, actors, moveActors, spark, spike, film, endFilm, blind, clearBlind, onFloor, clearLine: (x, y, x2, y2) => arena?.sees(y / 100, -x / 100, y2 / 100, -x2 / 100) || false,
     ground: buildGround, place, setCamera, box: () => box,
     direct: fn => { showreel = fn; if (fn) flight = null; wake(); }, // hands the camera to a page's own animation
     quality: q => { if (q) { choice = q; store.set("graphics", q); if (q === "auto") store.set("graphics-level", 0); setQuality(q === "fast" ? 3 : 0); } return choice; },

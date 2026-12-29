@@ -11,6 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
+from app.shapes import Shapes
+
 SPOT_RADIUS = 500  # centimetres: casts within 5 m count as the same spot
 FEW_ROUNDS = 20    # below this many rounds, warn that the sample is small
 
@@ -237,6 +239,7 @@ class Store:
             self.places = {name: landmarks(rows) for name, rows in found.items()}
         self.floor = {name: tidy(cells) or cells for name, cells in self.floor.items()}
         self.ground = {name: ground(cells, heights[name]) for name, cells in self.floor.items()}
+        self.shapes = Shapes(folder, self.ground)
         # Only draw aim lines if the numbers really are directions (length about 1)
         good = sum(0.9 < n < 1.1 for n in lengths)
         self.aim_ok = bool(lengths) and good / len(lengths) > 0.9

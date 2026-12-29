@@ -61,7 +61,7 @@ async function load() {
   document.querySelectorAll("nav a").forEach(a => { a.href = a.pathname + "?" + q; });
   $("versus").hidden = $("plan").hidden = false;
   $("who").textContent = data.us ? `Our habits on ${title(map)}` : `Playing ${teamName()} on ${title(map)}`;
-  setGround(data.floor, map);
+  await setGround(data.floor, map);
   go(0);
 }
 

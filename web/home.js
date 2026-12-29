@@ -5,7 +5,7 @@ let round = null, info = null, game = null, habit = null, chapter = "round", t =
 
 const wide = () => innerWidth > 900;
 function aims() { // where the camera wants to be in each chapter
-  const b = world.box(), middle = new T.Vector3(b.cx, 0, b.cz), far = Math.max(b.size * 1.18, 80) * (wide() ? 1 : 1.5);
+  const b = world.box(), middle = new T.Vector3(b.cx, b.middle || 0, b.cz), far = Math.max(b.size * 1.18, 80) * (wide() ? 1 : 1.5);
   if (chapter === "habit" && habit) return { target: world.place(habit.spot.x, habit.spot.y), radius: 46, polar: 1.0, spin: 0.10 };
   if (chapter === "blind" && blindAt) return { target: world.place(blindAt.x, blindAt.y), radius: 74, polar: 0.80, spin: 0.05 };
   if (chapter === "home") return { target: middle, radius: far * 1.5, polar: 1.18, spin: 0.05 };
@@ -72,7 +72,7 @@ async function start() {
   const [a, b] = await Promise.all([fetch("/api/match?" + new URLSearchParams({ game: game.id })), fetch("/api/brief?" + q)]);
   info = await a.json();
   const brief = b.ok ? await b.json() : null, point = brief?.points.find(p => p.type === "spot" && p.spot);
-  setGround(info.floor, game.map);
+  await setGround(info.floor, game.map);
   if (point) {
     habit = { spot: point.spot, radius: brief.spot_radius, marks: (point.marks || []).map(m => ({ seconds: 0, ...m })) };
     $("habit").textContent = `On ${title(game.map)}, ${opponent(game).name} used ${title(point.spot.ability)} from this same spot in ${point.n} of ${plural(point.of, "round")}. ${meaning(point.spot.ability) || ""}`;
@@ -89,7 +89,7 @@ async function start() {
   round.kills = round.kills.filter(k => here.has(k.killer) && here.has(k.victim));
   const open = round.kills.filter(k => world.clearLine(k.x, k.y, k.x2, k.y2)); // the best ones to show
   shown = open.length ? open : round.kills;
-  world.actors(round.players.map(p => ({ id: p.id, name: p.name, role: p.role, color: COLOR[side(p)] })));
+  world.actors(round.players.map(p => ({ id: p.id, name: p.name, agent: title(p.agent), role: p.role, color: COLOR[side(p)] })));
   blindAt = (atlas[game.map] || []).find(p => p.kind === "site") || (round.kills[0] && { x: round.kills[0].x2, y: round.kills[0].y2 });
   world.direct(camera);
   const watcher = new IntersectionObserver(list => { for (const e of list) if (e.isIntersecting) enter(e.target.dataset.scene); }, { rootMargin: "-48% 0px -48% 0px" });

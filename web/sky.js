@@ -7,14 +7,14 @@
 const LOOKS = {
   golden: { sun: [-0.62, 0.40, -0.48], light: 0xffd9a6, power: 4.2, zenith: 0x2a5fae, horizon: 0xffc58a, lit: 0xffe3c2, dim: 0x5c72b1, fill: 0x8fb4e8, fillPower: 1.0,
     floor: 0xb7a78f, wall: 0xe6d3b6, cap: 0xf3e8d6, roof: 0xb4583c, rock: 0x8d7a68, grass: 0x6f8a45, accent: 0xffb14a, strip: 0.9, exposure: 0.86 },
-  dusk: { sun: [-0.72, 0.26, -0.40], light: 0xffb08a, power: 3.9, zenith: 0x2d2f7a, horizon: 0xff8f7a, lit: 0xffb9a4, dim: 0x423f8d, fill: 0x9a8fe6, fillPower: 1.15,
-    floor: 0xa8917f, wall: 0xd9ad8c, cap: 0xefd3bb, roof: 0x7a4a63, rock: 0x7a5f63, grass: 0x7c7f4a, accent: 0xff8d5c, strip: 1.7, exposure: 0.95 },
+  dusk: { sun: [-0.66, 0.44, -0.42], light: 0xffd0a8, power: 4.3, zenith: 0x3f5fa0, horizon: 0xffb58a, lit: 0xffd9bd, dim: 0x6b6fae, fill: 0xb4bfe6, fillPower: 1.35,
+    floor: 0xb5a897, wall: 0xdfc09c, cap: 0xf5e2c8, roof: 0xa35a48, rock: 0x86706a, grass: 0x80874c, accent: 0xff9a5c, strip: 1.2, exposure: 0.98 },
   morning: { sun: [0.55, 0.44, -0.52], light: 0xfff0cf, power: 3.7, zenith: 0x3f83c4, horizon: 0xd9ecf2, lit: 0xfffaf0, dim: 0x698cc2, fill: 0xa8d2ee, fillPower: 1.05,
     floor: 0x9fa694, wall: 0xd5d6c2, cap: 0xf0efe0, roof: 0x4f7a6c, rock: 0x77796c, grass: 0x5f9150, accent: 0x7fe3b0, strip: 0.7, exposure: 0.80 },
   noon: { sun: [-0.42, 0.72, -0.30], light: 0xffffff, power: 3.9, zenith: 0x1f6ec9, horizon: 0xbfe2f7, lit: 0xffffff, dim: 0x638bd0, fill: 0x9fd0ff, fillPower: 0.95,
     floor: 0xa4adb5, wall: 0xdfe7ec, cap: 0xf7fbfd, roof: 0x3f7fa6, rock: 0x7b858c, grass: 0x6c9a78, accent: 0x5fd0ff, strip: 0.7, exposure: 0.76 },
-  night: { sun: [0.50, 0.52, -0.56], light: 0xa9c4ff, power: 2.7, zenith: 0x0a1440, horizon: 0x3d5aa8, lit: 0x8fa9e6, dim: 0x192564, fill: 0x5f7fd8, fillPower: 1.1,
-    floor: 0x77839c, wall: 0x8f9cbb, cap: 0xc3cde6, roof: 0x3a4570, rock: 0x4a5270, grass: 0x3d6660, accent: 0x63e0ff, strip: 3.4, exposure: 1.18 },
+  night: { sun: [0.50, 0.58, -0.52], light: 0xd6e4ff, power: 3.7, zenith: 0x14306e, horizon: 0x7fa0d8, lit: 0xc3d4f4, dim: 0x41589c, fill: 0x9db8ee, fillPower: 1.4,
+    floor: 0x929cad, wall: 0xb4bfd2, cap: 0xe2e9f6, roof: 0x4d6796, rock: 0x646c84, grass: 0x4f7a68, accent: 0x63e0ff, strip: 2.0, exposure: 1.10 },
 };
 const MAP_LOOK = { ascent: "golden", bind: "dusk", haven: "morning", icebox: "noon", split: "night", lotus: "morning", pearl: "noon", fracture: "dusk", breeze: "noon", sunset: "golden", abyss: "night", corrode: "dusk" };
 function lookOf(map = "") {

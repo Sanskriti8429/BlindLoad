@@ -57,7 +57,15 @@ python core/parse_match.py --find "VCT Americas - Kickoff 2025" "Game Changers N
 
 Any event or team name from `val/series.csv` works. Each match is checked against GRID's official score and prints `OK` when they agree.
 
-**4. Start the app**
+**4. Build the maps.** This works out the real floors, stairs, boxes, walls, openings and upper levels of 12 maps from the match data. It takes about 5 to 10 minutes and you only do it once:
+
+```bash
+python core/build_maps.py
+```
+
+It ends with `Done` and one line per map. Without this step the app still works, but on simple maps without stairs, boxes or upper levels.
+
+**5. Start the app**
 
 ```bash
 python app/server.py
@@ -83,7 +91,7 @@ GRID match files ──> core/parse_match.py ──> tables on your computer ─
 
 | Folder | What is in it |
 |---|---|
-| `core/` | Reading the match files, and the buy forecasting model |
+| `core/` | Reading the match files, building the maps, and the buy forecasting model |
 | `app/` | The analysis behind each screen, and a small local web server |
 | `web/` | The interface and the 3D map (three.js, included in the repository) |
 | `tests/` | Tests, using invented data only |
@@ -121,7 +129,7 @@ python -m pytest tests
 ## Data and credits
 
 - Match data is provided by **GRID** through the hackathon's data repository. It must not be redistributed, used commercially or used for betting. BlindLoad keeps it on your computer.
-- Maps are drawn from player positions, and the figures are our own designs, one for each role. No Riot artwork is used.
+- Maps are worked out from where players stood and who could shoot whom, and the figures are our own designs, one for each role. No Riot artwork is used.
 - Includes [three.js](https://threejs.org) (MIT) and the Saira fonts (SIL Open Font License). See [web/vendor/LICENSES.txt](web/vendor/LICENSES.txt).
 - BlindLoad's own code is under the [MIT License](LICENSE).
 

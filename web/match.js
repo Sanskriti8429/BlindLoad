@@ -29,7 +29,7 @@ async function open(g, n) {
   $("versus").hidden = $("deck").hidden = $("feed").hidden = false;
   $("floor-hint").hidden = !world;
   $("who").textContent = `${g.teams[0].name} ${g.teams[0].won}, ${g.teams[1].name} ${g.teams[1].won} on ${title(g.map)}`;
-  setGround(info.floor, g.map);
+  await setGround(info.floor, g.map);
   if (world && info.duels.length >= 30) info.fits = { n: info.duels.filter(d => world.clearLine(...d)).length, of: info.duels.length };
   world?.show({ spots: [], points: [], radius: 500, amount: () => 1 });
   load(n || info.rounds[0].round);
@@ -47,7 +47,7 @@ async function load(n) {
   const who = Object.fromEntries(round.players.map(p => [p.id, p]));
   round.who = who;
   round.kills = round.kills.filter(k => who[k.killer] && who[k.victim]);
-  world?.actors(round.players.map(p => ({ id: p.id, name: p.name, role: p.role, color: COLOR[side(p)] })));
+  world?.actors(round.players.map(p => ({ id: p.id, name: p.name, agent: title(p.agent), role: p.role, color: COLOR[side(p)] })));
   $("rounds").replaceChildren(...info.rounds.map(r => {
     const b = document.createElement("button");
     b.type = "button";
@@ -120,7 +120,7 @@ function replay(kill, resume) { // the instant replay of one kill
   playing = false;
   cut = { kill, t: Math.max(0, kill.t + REPLAY.from), resume };
   $("banner").hidden = false;
-  $("banner").firstChild.textContent = `${a.name} kills ${v.name}`;
+  $("banner").firstChild.textContent = `${a.name} (${title(a.agent)}) kills ${v.name} (${title(v.agent)})`;
   $("banner").lastChild.textContent = `${title(kill.gun)}, ${plural(kill.metres, "metre")}`;
   document.body.classList.add("cut");
   run();
@@ -133,18 +133,18 @@ function endCut() {
 }
 
 // ---- blind spots
-function sight(place) {
+function sight(place) { // place: { x, y, z } in game units
   if (!round || cut) return;
   if (!place) { closeSight(); return; }
   playing = false;
   looking = true;
-  const s = world.blind(place.x, place.y), share = percent(s.hidden, s.seen + s.hidden), box = $("sight");
+  const s = world.blind(place.x, place.y, place.z), share = percent(s.hidden, s.seen + s.hidden), box = $("sight");
   const died = info.duels.filter(d => Math.hypot(d[2] - place.x, d[3] - place.y) < 500);
   box.querySelector("h3").textContent = s.spots.length ? `${plural(s.spots.length, "blind spot")} near here` : "No blind spots close by";
   box.querySelector("p").textContent = `From here you can't see ${share}% of the floor within ${s.reach} metres.` +
     (s.spots.length ? ` The closest hiding place is ${s.spots[0].metres} metres away. Red figures show where an enemy could wait just out of sight.` : "") +
     (died.length ? ` In this data, players were shot within 5 metres of here ${plural(died.length, "time")}.` : "");
-  box.querySelector("small").textContent = "Walls are estimated from where players walked. Boxes and height aren't included." +
+  box.querySelector("small").textContent = (mapShape?.facts ? `This map was measured from ${mapShape.facts.places.toLocaleString("en")} places where players stood. Doors, windows and thin objects can still be missing.` : "Walls are estimated from where players walked. Boxes and height aren't included.") +
     (info.fits ? ` Of ${info.fits.of} real gun kills checked on this map, ${percent(info.fits.n, info.fits.of)}% had a clear line here${info.fits.n < 0.7 * info.fits.of ? ", so treat this as a rough guide" : ""}.` : "");
   box.hidden = false;
   draw();

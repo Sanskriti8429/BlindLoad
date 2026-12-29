@@ -63,7 +63,7 @@ The 40% line is our own choice. Prices were checked for patch 13.11. The advice 
 ## Watch a match
 
 - **What is real:** the time of every kill, ability and plant, where the players stood at those moments, and a few recorded positions of everyone in each round.
-- **What is estimated:** the walk in between. The player waits, then takes the shortest way over the map's floor at about 5.4 metres per second, and arrives on time. If there was less time than that, they move faster.
+- **What is estimated:** the walk in between. The player waits, then takes the shortest way over the map's real floors and stairs at about 5.4 metres per second, and arrives on time. If there was less time than that, they move faster. If nobody could run that fast (over 11 metres per second), they are moved at once, because it was a teleport or a late position.
 - A figure turns toward the victim when it shoots and along the aim direction when it uses an ability. At other times it faces the way it walks.
 - The instant replay starts 1.5 seconds before the kill and slows to a fifth of normal speed as the shot lands. Running, aiming and falling are animated by us. The data only says where, when and with which gun.
 
@@ -71,7 +71,7 @@ The 40% line is our own choice. Prices were checked for patch 13.11. The advice 
 
 - From the clicked place, straight lines are drawn to every square metre of floor within 38 metres. If a line leaves the floor, a wall is in the way and that square is hidden.
 - A hiding place is hidden floor right beside floor you can see, 2 to 26 metres away. At most eight are shown, at least 6 metres apart.
-- Walls are the straightened edge of where players were seen, the same ones drawn on the map. Boxes, doors, windows and height aren't included, so this is a guide and not an exact line of sight.
+- Lines go from eye height to head height, so boxes, low walls, openings and upper floors count. The map is measured from play (see "The 3D map"), so this is a guide and not an exact line of sight.
 - **Check:** the app tests the same lines on real gun kills from the loaded matches (up to about 900 on each map) and shows how many were clear. Kills through walls and smokes count against it.
 
 ## My replay
@@ -95,9 +95,28 @@ A multinomial logistic regression, written in NumPy, predicts a save (under 10,0
 
 Spike sites are where the spike was planted most. Starting areas are where each side stood when the buy phase began.
 
-The floor is every square metre where players were seen. Its height comes from the height recorded with ability casts, using a low value in each square because players also cast while jumping.
+`core/build_maps.py` works out the shape of 12 maps in squares of 20 cm. It uses two things from the hackathon data and nothing from the game's own files:
 
-**What is real and what is decoration.** The floor, its height and its edge come from player and ability positions. The edge is straightened into walls, which moves it by less than about a metre in most places. Buildings, roofs, plants, rock and sky are decoration. They fill places where nobody was seen, so a roof means "no data here", not "there is a building here". Each map has its own time of day and stone color, which are our own choice.
+- **Where people stood.** The ability files hold exact 3D positions. We keep the moments when the player was not jumping or falling: from about 80,000 places on Abyss to 550,000 on Haven.
+- **Who could shoot whom.** Every gun hit in the match files gives the place of the shooter and the person hit. They also add places where people stood.
+
+From that:
+
+| Part | How it is found |
+|---|---|
+| Floors and upper levels | Neighboring places with nearly the same height are one floor. Where two floors lie more than 1.7 m apart in the same spot, both are kept |
+| Walls | A player can't get closer than about 42 cm to a wall, so a wall starts 42 cm past the last place where people stood |
+| Empty places | A gap is only called solid when so many people walked around it that somebody would have stood there |
+| Boxes | Small raised floors, and the solid rest of the block they stand on |
+| Stairs and ramps | A steady slope, more than about 17 degrees. A ledge has two heights but no steady climb, so it isn't one |
+| Openings and low walls | Parts of a wall that many shots passed, even when each recorded position is moved up to a metre |
+| Open drops | Wide places without floor that many shots crossed, such as those on Abyss |
+
+**Check.** On nine maps we drew a straight line for real gun kills from 60 matches (600 to 870 per map). A clear line was found for 57 to 68% with the recorded positions, and for 82 to 90% when the positions may be up to about a metre off. The feed reports positions with a delay, and kills through walls, smoke or doors count against it. The maps were built from the whole dataset, which includes these matches, so this checks that the shape makes sense. It is not a test on unseen data.
+
+**What is our choice.** The data shows that there is an opening, not its exact size, so every opening has a 1 m sill and a top at about 2 m. Steps are 18 cm high. Walls are drawn at a height that keeps the view clear. Colors, time of day, grass, rock and sky are decoration.
+
+**What can be wrong.** Ropes, doors that open and close, and thin objects aren't shown. Changes to a map between patches are mixed together. Edges are smoother where few people walked, mostly around the starting areas. Maps with fewer matches (Abyss, Breeze, Corrode, Fracture) are less exact than Haven or Lotus. A map without enough data uses a simple shape without boxes or stairs.
 
 **Figures.** One original outfit for each role (Duelist, Initiator, Controller, Sentinel), with a suit color for each player. They are not the game's agents. From far away they are drawn at three times life size so they can be seen.
 
@@ -107,6 +126,6 @@ The floor is every square metre where players were seen. Its height comes from t
 
 - GRID records where a player **stood**, not where an ability landed.
 - A player who holds an angle quietly, without a kill, death or cast, isn't seen.
-- Walls mark the edge of where players were seen. Where one floor is above another, the map shows a single surface.
+- The maps are measured from play, not copied from the game, so small objects can be missing or a little out of place.
 - In VCT Americas 2025, positions are sampled once per second, so they are less exact.
 - Habits describe the past. Teams change, and small samples are only hints. Only the advice about traps is calculated from results. The other suggestions are general advice.

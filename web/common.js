@@ -236,8 +236,24 @@ function showTip(best, mx, my, width, text) {
   tip.style.top = Math.max(4, my - 56) + "px";
 }
 
-function setGround(cells, map) {
-  world?.ground(cells, map);
+// Fetches a map's real shape once, then builds it
+const shapes = new Map();
+function shapeOf(map) {
+  if (!shapes.has(map)) shapes.set(map, fetch("/api/shape?" + new URLSearchParams({ map })).then(r => r.ok ? r.json() : null).then(s => {
+    if (!s) return null;
+    const read = (text, Kind) => new Kind(Uint8Array.from(atob(text), c => c.charCodeAt(0)).buffer);
+    return { ...s, kind: read(s.kind, Uint8Array), h0: read(s.h0, Int16Array), h1: read(s.h1, Int16Array) };
+  }));
+  return shapes.get(map);
+}
+let mapShape = null;
+async function setGround(cells, map) {
+  const next = map && cells.length ? await shapeOf(map) : null;
+  mapShape = next;
+  world?.ground(next);
+  let note = $("simple-map");
+  if (!note && world) { note = document.createElement("p"); note.id = "simple-map"; note.textContent = "Simple map. To see stairs, boxes, windows and upper levels, run: python core/build_maps.py"; document.querySelector(".stage").append(note); }
+  if (note) note.hidden = !next || !!next.facts;
   world?.places(atlas[map] || []);
 }
 

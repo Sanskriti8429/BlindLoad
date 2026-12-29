@@ -8,26 +8,27 @@ const mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2
 function onPath(path, time) {
   let a = 0, b = path.length;
   while (a < b) { const m = (a + b) >> 1; if (path[m][0] > time) b = m; else a = m + 1; }
-  if (a === 0) return [path[0][1], path[0][2]];
+  if (a === 0) return [path[0][1], path[0][2], path[0][3]];
   const p = path[a - 1], q = path[a];
-  if (!q || q[0] === p[0]) return [p[1], p[2]];
+  if (!q || q[0] === p[0]) return [p[1], p[2], p[3]];
   const f = (time - p[0]) / (q[0] - p[0]);
-  return [p[1] + (q[1] - p[1]) * f, p[2] + (q[2] - p[2]) * f];
+  return [p[1] + (q[1] - p[1]) * f, p[2] + (q[2] - p[2]) * f, p[3] + (q[3] - p[3]) * f];
 }
 // Rounds off corners by averaging a short stretch of the walk
 function smoothPath(p, time) {
   const end = p.died ?? Infinity;
-  let x = 0, y = 0;
-  for (const d of [-0.32, -0.16, 0, 0.16, 0.32]) { const q = onPath(p.path, Math.max(0, Math.min(end, time + d))); x += q[0] / 5; y += q[1] / 5; }
-  return [x, y];
+  const now = onPath(p.path, Math.max(0, Math.min(end, time)));
+  let x = 0, y = 0, n = 0;
+  for (const d of [-0.32, -0.16, 0, 0.16, 0.32]) { const q = onPath(p.path, Math.max(0, Math.min(end, time + d))); if (Math.hypot(q[0] - now[0], q[1] - now[1]) < 330) { x += q[0]; y += q[1]; n++; } } // never blurs a teleport into a walk
+  return [x / n, y / n, now[2]];
 }
 const angle = (dx, dy) => Math.atan2(dx, dy); // from game directions to the way a figure faces
 
 function stageAt(round, time) {
   return round.players.map(p => {
     const dead = p.died !== null && time >= p.died ? time - p.died : undefined, now = Math.min(time, p.died ?? time);
-    const [x, y] = smoothPath(p, now), [x0, y0] = smoothPath(p, Math.max(0, now - 0.12)), [x1, y1] = smoothPath(p, now + 0.12);
-    const speed = Math.min(6, Math.hypot(x1 - x0, y1 - y0) / 24), out = { id: p.id, x, y, dead, down: dead !== undefined, speed: dead === undefined ? speed : 0, way: speed > 0.4 ? angle(x1 - x0, y1 - y0) : null, aim: 0 };
+    const [x, y, z] = smoothPath(p, now), [x0, y0] = smoothPath(p, Math.max(0, now - 0.12)), [x1, y1] = smoothPath(p, now + 0.12);
+    const speed = Math.min(6, Math.hypot(x1 - x0, y1 - y0) / 24), out = { id: p.id, x, y, z, dead, down: dead !== undefined, speed: dead === undefined ? speed : 0, way: speed > 0.4 ? angle(x1 - x0, y1 - y0) : null, aim: 0 };
     let shot = null;
     for (const k of round.kills) if (k.killer === p.id && time > k.t - 0.9 && time < k.t + 0.8 && (!shot || Math.abs(k.t - time) < Math.abs(shot.t - time))) shot = k;
     // at the shot itself, both stand exactly where the data says

@@ -36,7 +36,7 @@ async function load() {
   tell();
   explain($("short"), $("facts"), $("spots"));
   remember(FILTERS);
-  setGround(data.floor, $("map").value);
+  await setGround(data.floor, $("map").value);
   world?.show({ spots: data.spots, radius: data.spot_radius, amount: shown,
     points: data.marks });
   $("legend").hidden = !data.floor.length;

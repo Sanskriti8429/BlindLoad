@@ -1,50 +1,211 @@
 "use strict";
-/* Turns the squares where players were seen into a floating arena: paved floor,
-   walls along its edge, buildings in the gaps, and an island to stand on.
-   The floor's shape comes from match data. Buildings, plants and rock are
-   decoration for places where nobody walked.
-   Grid (c, r) is in metres; world X = c + y0 + 0.5 and Z = -(r + x0 + 0.5). */
+/* Builds the arena from the shape that core/build_maps.py worked out: squares of
+   20 cm with a height and a kind. Floors, steps, boxes, walls, openings and upper
+   levels are where the match data puts them. Only the grass and rock are decoration.
+   Row r runs along game x and column c along game y; world X = y and Z = -x, in metres. */
+const KIND = { none: 0, floor: 1, box: 2, wall: 3, low: 4, opening: 5, stairs: 6, drop: 7 };
+const LOW_WALL = 1.1, SILL = 1.0, LINTEL = 2.15, SLAB = 0.3; // our choice: the data shows an opening, not its exact height
 
-function buildArena(cells, look, kit) {
-  const pad = 12;
-  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const [x, y] of cells) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-  x0 -= pad; y0 -= pad;
-  const W = y1 - y0 + pad + 1, D = x1 - x0 + pad + 1;
-  let mask = new Float32Array(W * D), high = new Float32Array(W * D), known = new Uint8Array(W * D);
-  for (const [x, y, h = 0] of cells) { const i = (x - x0) * W + (y - y0); mask[i] = 1; high[i] = h; known[i] = 1; }
-  const around = [-1, 1, -W, W, -W - 1, -W + 1, W - 1, W + 1];
-  const spread = (a, want) => a.map((v, i) => { // grow (1) or shrink (0) the shape by one square
-    const r = Math.floor(i / W), c = i % W;
-    return r < 1 || c < 1 || r > D - 2 || c > W - 2 ? 0 : around.some(o => a[i + o] === want) ? want : v;
-  });
-  mask = spread(spread(mask, 1), 0); // closes gaps of up to 2 m left by patchy data
-  for (let pass = 0; pass < pad; pass++) { // carry heights outwards
-    const was = known.slice();
-    for (let i = W + 1; i < W * D - W - 1; i++) {
-      if (was[i]) continue;
-      let sum = 0, n = 0;
-      for (const o of around) if (was[i + o]) { sum += high[i + o]; n++; }
-      if (n) { high[i] = sum / n; known[i] = 1; }
+function buildArena(shape, look, kit) {
+  const { w, h, cell, corner } = shape, kind = shape.kind.map(k => k === KIND.drop ? 0 : k), air = i => shape.kind[i] === KIND.drop, S = cell / 100, N = w * h, none = -32000;
+  const X0 = corner[1] * S, Z0 = -corner[0] * S; // world place of the grid's corner
+  const h0 = shape.h0, h1 = shape.h1, top = new Float32Array(N), smooth = new Float32Array(N), upper = new Float32Array(N).fill(NaN);
+  const walk = i => kind[i] === KIND.floor || kind[i] === KIND.stairs || kind[i] === KIND.box;
+  let count = 0, sum = 0, lowest = Infinity, highest = -Infinity;
+  for (let i = 0; i < N; i++) {
+    smooth[i] = h0[i] === none ? 0 : h0[i] / 100;
+    if (h1[i] !== none) upper[i] = Math.round(h1[i] / 5) * 0.05;
+    if (kind[i] === KIND.floor || kind[i] === KIND.stairs) { count++; sum += smooth[i]; if (smooth[i] < lowest) lowest = smooth[i]; if (smooth[i] > highest) highest = smooth[i]; }
+  }
+  const zero = lowest; // the lowest floor is height 0
+  highest -= zero;
+  const middle = sum / Math.max(1, count) - zero;
+  for (let i = 0; i < N; i++) if (kind[i]) smooth[i] -= zero;
+  for (let i = 0; i < N; i++) upper[i] -= zero;
+  const RISE = 0.18; // one step
+  for (let i = 0; i < N; i++) {
+    const y = smooth[i], k = kind[i];
+    if (k === KIND.stairs) top[i] = Math.round(y / RISE) * RISE;
+    else if (k === KIND.wall) top[i] = y;
+    else if (k === KIND.low) top[i] = Math.round((y + LOW_WALL) * 10) / 10;
+    else if (k === KIND.opening) top[i] = Math.round((y + SILL) * 10) / 10;
+    else if (k) { // floors that are flat apart from noise are made exactly flat
+      const c = i % w, a = Math.floor(i / w), near = [c > 1 ? i - 2 : i, c < w - 2 ? i + 2 : i, a > 1 ? i - 2 * w : i, a < h - 2 ? i + 2 * w : i].filter(j => kind[j] === k);
+      const flat = near.every(j => Math.abs(smooth[j] - y) < 0.07);
+      top[i] = flat ? Math.round(y * 10) / 10 : y;
     }
   }
-  const smooth = (a, sigma) => {
-    const reach = Math.ceil(sigma * 3), k = [], mid = new Float32Array(a.length), out = new Float32Array(a.length), clamp = (v, n) => Math.max(0, Math.min(n - 1, v));
-    for (let i = -reach; i <= reach; i++) k.push(Math.exp(-0.5 * (i / sigma) ** 2));
-    const total = k.reduce((p, q) => p + q);
-    for (let r = 0; r < D; r++) for (let c = 0; c < W; c++) { let s = 0; for (let j = -reach; j <= reach; j++) s += a[r * W + clamp(c + j, W)] * k[j + reach]; mid[r * W + c] = s / total; }
-    for (let r = 0; r < D; r++) for (let c = 0; c < W; c++) { let s = 0; for (let j = -reach; j <= reach; j++) s += mid[clamp(r + j, D) * W + c] * k[j + reach]; out[r * W + c] = s / total; }
-    return out;
+  // two neighbouring squares either join into one surface, or there is an edge between them
+  const joined = (i, j) => {
+    const a = kind[i], b = kind[j];
+    if (!a || !b) return a === b;
+    const d = Math.abs(top[i] - top[j]);
+    if (a === KIND.stairs || b === KIND.stairs) return walk(i) && walk(j) && d < 0.05;
+    if (a !== b) return false;
+    return d < (a === KIND.floor ? 0.32 : a === KIND.box ? 0.2 : 0.02);
   };
-  high = smooth(high, 1.0);
-  const sampler = (a, w, d, per) => (c, r) => { // bilinear; per = samples in one metre
-    c = Math.max(0, Math.min(w - 1.001, c * per)); r = Math.max(0, Math.min(d - 1.001, r * per));
-    const i = Math.floor(c), j = Math.floor(r), u = c - i, v = r - j, p = j * w + i;
-    return (a[p] * (1 - u) + a[p + 1] * u) * (1 - v) + (a[p + w] * (1 - u) + a[p + w + 1] * u) * v;
-  };
-  const level = sampler(high, W, D, 1), toX = c => c + y0 + 0.5, toZ = r => -(r + x0 + 0.5), toC = X => X - y0 - 0.5, toR = Z => -Z - x0 - 0.5;
 
-  // ---- outlines: follow the edge of a field, then straighten it into walls
+  // ---- straight, clean edges: corners on an edge slide a few centimetres until they line up
+  const cw = w + 1, ch = h + 1, px = new Float32Array(cw * ch), pz = new Float32Array(cw * ch), links = new Uint8Array(cw * ch);
+  for (let r = 0; r <= h; r++) for (let c = 0; c <= w; c++) {
+    const p = r * cw + c; px[p] = c; pz[p] = r;
+    const q = (a, b) => a < 0 || b < 0 || a >= h || b >= w ? -1 : a * w + b, nw = q(r - 1, c - 1), ne = q(r - 1, c), sw = q(r, c - 1), se = q(r, c), cut = (a, b) => a >= 0 && b >= 0 && !joined(a, b);
+    links[p] = (cut(nw, ne) ? 1 : 0) | (cut(sw, se) ? 2 : 0) | (cut(nw, sw) ? 4 : 0) | (cut(ne, se) ? 8 : 0); // edges leaving up, down, left, right
+  }
+  const steps = [-cw, cw, -1, 1];
+  for (let pass = 0; pass < 4; pass++) {
+    const ax = px.slice(), az = pz.slice();
+    for (let p = 0; p < links.length; p++) {
+      const l = links[p];
+      if (!l) continue;
+      let n = 0, sx = 0, sz = 0;
+      for (let k = 0; k < 4; k++) if (l & 1 << k) { n++; sx += ax[p + steps[k]]; sz += az[p + steps[k]]; }
+      if (n !== 2) continue; // where three edges meet, stay put
+      const c = p % cw, r = (p - c) / cw, lim = v => Math.max(-0.55, Math.min(0.55, v));
+      px[p] = c + lim((ax[p] + sx / 2) / 2 - c); pz[p] = r + lim((az[p] + sz / 2) / 2 - r);
+    }
+  }
+  const wx = p => X0 + px[p] * S, wz = p => Z0 - pz[p] * S;
+
+  // ---- how far each square is from the nearest thing that stops you, in metres
+  const room = new Float32Array(N).fill(9), hush = new Float32Array(N).fill(9);
+  for (let i = 0; i < N; i++) { if (!walk(i) || kind[i] === KIND.box) room[i] = 0; if (kind[i] !== KIND.wall) hush[i] = 0; }
+  for (const d of [room, hush]) for (const back of [false, true]) for (let n = 0; n < N; n++) {
+    const i = back ? N - 1 - n : n, c = i % w, r = (i - c) / w, s = back ? 1 : -1;
+    const see = (a, b, e) => { if (a >= 0 && b >= 0 && a < h && b < w) d[i] = Math.min(d[i], d[a * w + b] + e * S); };
+    see(r, c + s, 1); see(r + s, c, 1); see(r + s, c + s, 1.41); see(r + s, c - s, 1.41);
+  }
+
+  // ---- building the shapes
+  const group = new T.Group(), V = (x, y, z) => new T.Vector3(x, y, z), linear = c => { const k = new T.Color(c); return [k.r, k.g, k.b]; };
+  const mixed = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t), scaled = (a, k) => a.map(v => v * k);
+  const chance = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
+  const drift = (x, y) => { const f = (a, b) => { const i = Math.floor(a), j = Math.floor(b), u = a - i, v = b - j, s = t => t * t * (3 - 2 * t); return (chance(i, j) * (1 - s(u)) + chance(i + 1, j) * s(u)) * (1 - s(v)) + (chance(i, j + 1) * (1 - s(u)) + chance(i + 1, j + 1) * s(u)) * s(v); }; return f(x, y) * 0.6 + f(x * 2.3 + 9, y * 2.3) * 0.4; };
+  const fresh = () => ({ pos: [], nor: [], col: [], uv: [], edge: [], share: [], ground: [] });
+  function mesh(d, material, cast, receive) {
+    const g = new T.BufferGeometry();
+    g.setAttribute("position", new T.Float32BufferAttribute(d.pos, 3)); g.setAttribute("color", new T.Float32BufferAttribute(d.col, 3)); g.setAttribute("uv", new T.Float32BufferAttribute(d.uv, 2));
+    if (d.edge?.length) g.setAttribute("edge", new T.Float32BufferAttribute(d.edge, 1));
+    if (d.nor?.length) g.setAttribute("normal", new T.Float32BufferAttribute(d.nor, 3)); else g.computeVertexNormals();
+    const m = new T.Mesh(g, material);
+    m.castShadow = cast; m.receiveShadow = receive;
+    group.add(m);
+    return m;
+  }
+  const floorTint = linear(look.floor), wallTint = linear(look.wall), capTint = linear(look.cap), rockTint = linear(look.rock), grassTint = linear(look.grass), boxTint = mixed(linear(look.roof), linear(0xc98b52), 0.6);
+  const floors = fresh(), solid = fresh(), roofs = fresh(), decks = fresh(), glow = fresh();
+  const tint = i => { // higher floors are lighter, so levels are easy to tell apart
+    const k = kind[i], up = Math.max(0, Math.min(1, smooth[i] / Math.max(2, highest)));
+    if (k === KIND.box) return mixed(boxTint, wallTint, 0.12 + 0.2 * up);
+    const base = mixed(scaled(floorTint, 1.0), scaled(capTint, 1.25), up * 0.8);
+    return k === KIND.stairs ? mixed(base, capTint, 0.35) : base;
+  };
+  const cornerHeight = (i, r, c) => { // the average of the squares round this corner that belong to the same surface
+    let s = 0, n = 0;
+    for (const [a, b] of [[r - 1, c - 1], [r - 1, c], [r, c - 1], [r, c]]) { if (a < 0 || b < 0 || a >= h || b >= w) continue; const j = a * w + b; if (j === i || (kind[j] === kind[i] || (walk(i) && walk(j))) && joined(i, j)) { s += top[j]; n++; } }
+    return s / n;
+  };
+  function lid(d, r, c, size, ys, color, share, tile, edges, normal) { // one level piece, size squares wide
+    const p = [r * cw + c, r * cw + c + size, (r + size) * cw + c + size, (r + size) * cw + c];
+    for (const k of [0, 1, 2, 0, 2, 3]) {
+      const x = wx(p[k]), z = wz(p[k]);
+      d.pos.push(x, ys[k], z); d.nor.push(...normal); d.col.push(...color); d.uv.push(x / tile, -z / tile); d.edge.push(edges[k]); d.share.push(share); d.ground.push(NaN);
+    }
+  }
+  // big flat areas become big pieces, which keeps the picture fast
+  const used = new Uint8Array(N), calm = (r, c, n) => {
+    const i = r * w + c;
+    for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) { const j = i + a * w + b; if (used[j] || kind[j] !== kind[i] || Math.abs(top[j] - top[i]) > 0.001 || (kind[i] === KIND.wall && hush[j] < 0.35)) return false; }
+    for (let a = 0; a <= n; a++) for (let b = 0; b <= n; b++) if (links[(r + a) * cw + c + b]) return false;
+    for (const [a, b] of [[-1, 0], [n, 0], [0, -1], [0, n]]) for (let e = 0; e < n; e++) { const j = (r + a + (a ? 0 : e)) * w + c + b + (b ? 0 : e); if (Math.abs(top[j] - top[i]) > 0.001) return false; }
+    return true;
+  };
+  const dirt = (r, c) => { const i = Math.min(h - 1, r) * w + Math.min(w - 1, c); return kind[i] === KIND.box ? 2 : Math.min(3, room[i]); };
+  for (const n of [16, 8, 4, 2, 1]) for (let r = 1; r + n < h; r += n) for (let c = 1; c + n < w; c += n) {
+    const i = r * w + c, k = kind[i];
+    if (!k || used[i] || (n > 1 && !calm(r, c, n))) continue;
+    for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) used[i + a * w + b] = 1;
+    const ys = n > 1 || k === KIND.stairs || !walk(i) ? [top[i], top[i], top[i], top[i]] : [cornerHeight(i, r, c), cornerHeight(i, r, c + 1), cornerHeight(i, r + 1, c + 1), cornerHeight(i, r + 1, c)];
+    const g = V(-(ys[1] + ys[2] - ys[0] - ys[3]) / (2 * S * n), 1, (ys[2] + ys[3] - ys[0] - ys[1]) / (2 * S * n)).normalize(), nor = [g.x, g.y, g.z];
+    const edges = [dirt(r, c), dirt(r, c + n), dirt(r + n, c + n), dirt(r + n, c)];
+    if (k === KIND.wall) lid(roofs, r, c, n, ys, hush[i] < 0.42 ? scaled(capTint, 0.95) : scaled(mixed(wallTint, floorTint, 0.55), 0.42), 1, 8, edges, nor);
+    else if (k === KIND.low || k === KIND.opening) lid(roofs, r, c, n, ys, k === KIND.low ? scaled(boxTint, 0.9) : scaled(capTint, 0.9), 0, 8, edges, nor);
+    else lid(floors, r, c, n, ys, tint(i), 0, 8, edges, nor);
+  }
+
+  // upright faces between two heights
+  const dark = scaled(mixed(wallTint, floorTint, 0.6), 0.46), body = scaled(wallTint, 1.05), rim = scaled(capTint, 0.98), drop = scaled(mixed(floorTint, wallTint, 0.35), 0.72);
+  function upright(d, p, q, y1, y2, s1, s2, color, normal, ground) { // y as [at p, at q]; s = share of the wall height
+    const u = Math.abs(normal[0]) > Math.abs(normal[2]) ? [wz(p) / 8, wz(q) / 8] : [wx(p) / 8, wx(q) / 8];
+    for (const [k, up] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) {
+      const e = k ? q : p, y = up ? y2[k] : y1[k];
+      d.pos.push(wx(e), y, wz(e)); d.nor.push(...normal); d.col.push(...color); d.uv.push(u[k], y / 4); d.share.push(up ? s2 : s1); d.ground.push(ground); d.edge.push(2);
+    }
+  }
+  function wallBetween(i, j, p, q, rp, cp, rq, cq, out) { // i is the higher square, out points from i to j
+    const nx = wz(p) - wz(q), nz = wx(q) - wx(p), l = Math.hypot(nx, nz) || 1, flip = nx * out[0] + nz * out[1] < 0 ? -1 : 1, normal = [nx / l * flip, 0, nz / l * flip];
+    if (flip < 0) { [p, q] = [q, p]; [rp, cp, rq, cq] = [rq, cq, rp, cp]; } // faces turn towards the lower side
+    const k = kind[i], at = (s, r, c) => walk(s) && kind[s] !== KIND.stairs ? cornerHeight(s, r, c) : top[s];
+    const a = [at(i, rp, cp), at(i, rq, cq)], b = kind[j] ? [at(j, rp, cp), at(j, rq, cq)] : [top[i] - 2.2, top[i] - 2.2], sj = kind[j] === KIND.wall ? 1 : 0, g = Math.min(b[0], b[1]);
+    const plus = (y, d) => [y[0] + d, y[1] + d];
+    if (k === KIND.wall) {
+      if (sj) { upright(solid, p, q, b, a, 1, 1, dark, normal, g); return; }
+      const foot = plus(b, 0.34), most = plus(a, -0.13);
+      upright(solid, p, q, b, foot, 0, 0, dark, normal, g); upright(solid, p, q, foot, most, 0, 1, body, normal, g); upright(solid, p, q, most, a, 1, 1, rim, normal, g);
+      return;
+    }
+    const color = k === KIND.box ? scaled(boxTint, 0.86) : k === KIND.low ? scaled(boxTint, 0.8) : k === KIND.opening ? body : k === KIND.stairs ? scaled(drop, 1.25) : drop;
+    if (a[0] - b[0] < 0.36 && a[1] - b[1] < 0.36) { upright(solid, p, q, b, a, 0, 0, color, normal, g); return; }
+    const lip = plus(a, -0.09);
+    upright(solid, p, q, b, lip, 0, 0, color, normal, g); upright(solid, p, q, lip, a, 0, 0, k === KIND.box ? scaled(boxTint, 1.35) : rim, normal, g);
+    if (k === KIND.opening) upright(glow, p, q, plus(a, -0.07), plus(a, -0.01), 0, 0, [1, 1, 1], normal, g);
+  }
+  const lintels = fresh();
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+    const i = r * w + c;
+    for (const side of [0, 1]) { // the neighbour in the next column, then in the next row
+      if (side ? r + 1 >= h : c + 1 >= w) continue;
+      const j = side ? i + w : i + 1;
+      if (joined(i, j)) continue;
+      const p = side ? (r + 1) * cw + c : r * cw + c + 1, q = (r + 1) * cw + c + 1, rp = side ? r + 1 : r, cp = side ? c : c + 1, hi = n => !kind[n] ? -1e9 : top[n] + (kind[n] === KIND.wall ? 50 : 0), first = hi(i) >= hi(j), out = side ? [0, -1] : [1, 0];
+      wallBetween(first ? i : j, first ? j : i, p, q, rp, cp, r + 1, c + 1, first ? out : out.map(v => -v));
+      const o = kind[i] === KIND.opening ? i : kind[j] === KIND.opening ? j : -1, other = o === i ? j : i;
+      if (o >= 0 && kind[other] !== KIND.opening && kind[other] !== KIND.wall) { const y = top[o] - SILL; for (const n of [1, -1]) upright(lintels, n > 0 ? p : q, n > 0 ? q : p, [y, y], [y, y], 0, 1, body, side ? [0, 0, n] : [n, 0, 0], y); }
+    }
+    // upper floors
+    if (!Number.isNaN(upper[i])) {
+      const y = upper[i];
+      lid(decks, r, c, 1, [y, y, y, y], mixed(floorTint, capTint, 0.75), 0, 8, [2, 2, 2, 2], [0, 1, 0]);
+      for (const [a, b, p, q, n] of [[r, c + 1, r * cw + c + 1, (r + 1) * cw + c + 1, [1, 0, 0]], [r, c - 1, (r + 1) * cw + c, r * cw + c, [-1, 0, 0]], [r + 1, c, (r + 1) * cw + c + 1, (r + 1) * cw + c, [0, 0, -1]], [r - 1, c, r * cw + c, r * cw + c + 1, [0, 0, 1]]]) {
+        const j = a * w + b;
+        if (Math.abs(upper[j] - y) < 0.4 || (walk(j) && Math.abs(top[j] - y) < 0.4)) continue;
+        upright(decks, p, q, [y - SLAB, y - SLAB], [y, y], 0, 0, rim, n, y);
+      }
+    }
+  }
+  mesh(floors, kit.floor, true, true);
+  const wallMesh = mesh(solid, kit.wall, true, true), roofMesh = mesh(roofs, kit.flat, true, true);
+  if (decks.pos.length) mesh(decks, kit.deck, true, true);
+  if (glow.pos.length) mesh(glow, kit.strip, false, false);
+  const lintelMesh = lintels.pos.length ? mesh(lintels, kit.wall, true, true) : null;
+
+  // ---- the ground around it, on a rougher grid of one metre
+  const pad = 12, W = Math.ceil(w * S) + 2 * pad, D = Math.ceil(h * S) + 2 * pad;
+  const mask = new Float32Array(W * D), high = new Float32Array(W * D), known = new Uint8Array(W * D);
+  for (let i = 0; i < N; i++) if (kind[i]) { const c = i % w, j = (Math.floor((i - c) / w * S) + pad) * W + Math.floor(c * S) + pad; high[j] = known[j] ? Math.min(high[j], smooth[i]) : smooth[i]; known[j] = 1; mask[j] = 1; }
+  for (let pass = 0; pass < pad + 6; pass++) { // carry heights outwards
+    const was = known.slice();
+    for (let i = W + 1; i < W * D - W - 1; i++) { if (was[i]) continue; let s = 0, n = 0; for (const o of [-1, 1, -W, W, -W - 1, -W + 1, W - 1, W + 1]) if (was[i + o]) { s += high[i + o]; n++; } if (n) { high[i] = s / n; known[i] = 1; } }
+  }
+  const soften = (a, times) => { for (let t = 0; t < times; t++) { const b = a.slice(); for (let i = W + 1; i < W * D - W - 1; i++) a[i] = (b[i] * 4 + (b[i - 1] + b[i + 1] + b[i - W] + b[i + W]) * 2 + b[i - W - 1] + b[i - W + 1] + b[i + W - 1] + b[i + W + 1]) / 16; } return a; };
+  soften(high, 6);
+  const sampler = (a, sw, sd, per) => (c, r) => {
+    c = Math.max(0, Math.min(sw - 1.001, c * per)); r = Math.max(0, Math.min(sd - 1.001, r * per));
+    const i = Math.floor(c), j = Math.floor(r), u = c - i, v = r - j, p = j * sw + i;
+    return (a[p] * (1 - u) + a[p + 1] * u) * (1 - v) + (a[p + sw] * (1 - u) + a[p + sw + 1] * u) * v;
+  };
+  const level = sampler(high, W, D, 1), toX = c => X0 + c - pad + 0.5, toZ = r => Z0 - (r - pad + 0.5);
+  // ---- outlines: follow the edge of a field, used for the island's shore
   const area = p => p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0) / 2;
   function outlines(field, w, d, cut) { // closed loops around everything above cut
     const next = new Map(), key = p => `${p[0].toFixed(3)},${p[1].toFixed(3)}`;
@@ -67,51 +228,8 @@ function buildArena(cells, look, kit) {
     }
     return loops;
   }
-  function simplify(loop, slack) {
-    const far = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); return l < 1e-6 ? Math.hypot(p[0] - a[0], p[1] - a[1]) : Math.abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / l; };
-    const part = (from, to) => { // keeps the points that matter between two others
-      let worst = slack, at = -1;
-      for (let i = from + 1; i < to; i++) { const e = far(loop[i % loop.length], loop[from % loop.length], loop[to % loop.length]); if (e > worst) { worst = e; at = i; } }
-      return at < 0 ? [loop[from % loop.length]] : [...part(from, at), ...part(at, to)];
-    };
-    let a = 0, b = 0, best = -1;
-    loop.forEach((p, i) => { const e = Math.hypot(p[0] - loop[0][0], p[1] - loop[0][1]); if (e > best) { best = e; a = i; } });
-    best = -1;
-    loop.forEach((p, i) => { const e = Math.hypot(p[0] - loop[a][0], p[1] - loop[a][1]); if (e > best) { best = e; b = i; } });
-    if (a > b) [a, b] = [b, a];
-    return [...part(a, b), ...part(b, a + loop.length)];
-  }
-  function straighten(loop) { // walls run square to the map, or at 45 degrees
-    const n = loop.length, lines = loop.map((a, i) => {
-      const b = loop[(i + 1) % n], len = Math.hypot(b[0] - a[0], b[1] - a[1]), turn = Math.atan2(b[1] - a[1], b[0] - a[0]), q = Math.PI / 4, k = Math.round(turn / q), off = Math.abs(turn - k * q);
-      const to = len > 1.2 && off < (k % 2 ? 0.16 : 0.34) ? k * q : turn;
-      return { m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], d: [Math.cos(to), Math.sin(to)] };
-    });
-    const out = [];
-    loop.forEach((p, i) => {
-      const a = lines[(i + n - 1) % n], b = lines[i], cross = a.d[0] * b.d[1] - a.d[1] * b.d[0];
-      const drop = l => { const t = (p[0] - l.m[0]) * l.d[0] + (p[1] - l.m[1]) * l.d[1]; return [l.m[0] + l.d[0] * t, l.m[1] + l.d[1] * t]; };
-      if (Math.abs(cross) > 0.3) {
-        const t = ((b.m[0] - a.m[0]) * b.d[1] - (b.m[1] - a.m[1]) * b.d[0]) / cross, x = [a.m[0] + a.d[0] * t, a.m[1] + a.d[1] * t];
-        if (Math.hypot(x[0] - p[0], x[1] - p[1]) < 2.2) { out.push(x); return; }
-      }
-      out.push(drop(a), drop(b));
-    });
-    const neat = [];
-    for (const p of out) if (!neat.length || Math.hypot(p[0] - neat.at(-1)[0], p[1] - neat.at(-1)[1]) > 0.35) neat.push(p);
-    while (neat.length > 3 && Math.hypot(neat[0][0] - neat.at(-1)[0], neat[0][1] - neat.at(-1)[1]) <= 0.35) neat.pop();
-    const flat = neat.filter((p, i) => { // drop points in the middle of a straight wall
-      const a = neat[(i + neat.length - 1) % neat.length], b = neat[(i + 1) % neat.length];
-      return Math.abs((p[0] - a[0]) * (b[1] - p[1]) - (p[1] - a[1]) * (b[0] - p[0])) > 0.04;
-    });
-    const was = area(loop), is = area(flat);
-    return flat.length > 2 && is / was > 0.8 && is / was < 1.25 ? flat : loop;
-  }
-  let walls = outlines(smooth(mask, 0.9), W, D, 0.5).map(l => straighten(simplify(l, 0.85)));
-  const biggest = Math.max(...walls.map(l => Math.abs(area(l)))), sign = Math.sign(area(walls.find(l => Math.abs(area(l)) === biggest)));
-  walls = walls.filter(l => Math.abs(area(l)) > (Math.sign(area(l)) === sign ? 24 : 5));
-  const outer = walls.filter(l => Math.sign(area(l)) === sign), holes = walls.filter(l => Math.sign(area(l)) !== sign);
-
+  const soft = soften(mask.slice(), 2), edges = outlines(soft, W, D, 0.5), biggest = edges.reduce((a, b) => Math.abs(area(b)) > Math.abs(area(a)) ? b : a), sign = Math.sign(area(biggest));
+  const outer = edges.filter(l => Math.sign(area(l)) === sign && Math.abs(area(l)) > 12);
   // ---- distance to the nearest wall, in metres: positive on the floor
   const per = 2, w2 = W * per, d2 = D * per;
   function distances(loops) {
@@ -128,134 +246,24 @@ function buildArena(cells, look, kit) {
     }
     return out;
   }
-  const floorField = distances(walls), islandField = holes.length ? distances(outer) : floorField;
-  const room = sampler(floorField, w2, d2, per), land = sampler(islandField, w2, d2, per);
-  const heightAt = (X, Z) => level(toC(X), toR(Z)), openAt = (X, Z) => room(toC(X), toR(Z)) > 0;
-
-  // ---- building the shapes
-  const group = new T.Group(), V = (x, y, z) => new T.Vector3(x, y, z), linear = c => { const k = new T.Color(c); return [k.r, k.g, k.b]; };
-  const mixed = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t), scaled = (a, k) => a.map(v => v * k);
-  const chance = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
-  const drift = (x, y) => { const f = (a, b) => { const i = Math.floor(a), j = Math.floor(b), u = a - i, v = b - j, s = t => t * t * (3 - 2 * t); return (chance(i, j) * (1 - s(u)) + chance(i + 1, j) * s(u)) * (1 - s(v)) + (chance(i, j + 1) * (1 - s(u)) + chance(i + 1, j + 1) * s(u)) * s(v); }; return f(x, y) * 0.6 + f(x * 2.3 + 9, y * 2.3) * 0.4; };
-  function mesh(data, material, cast, receive) {
-    const g = new T.BufferGeometry();
-    g.setAttribute("position", new T.Float32BufferAttribute(data.pos, 3));
-    g.setAttribute("color", new T.Float32BufferAttribute(data.col, 3));
-    g.setAttribute("uv", new T.Float32BufferAttribute(data.uv, 2));
-    if (data.edge) g.setAttribute("edge", new T.Float32BufferAttribute(data.edge, 1));
-    if (data.nor) g.setAttribute("normal", new T.Float32BufferAttribute(data.nor, 3)); else g.computeVertexNormals();
-    const m = new T.Mesh(g, material);
-    m.castShadow = cast; m.receiveShadow = receive;
-    group.add(m);
-    return m;
-  }
+  const land = sampler(distances(outer), w2, d2, per);
   function sheet(field, step, height, shade, tile) { // everything above zero, as a gently sloping surface
     const data = { pos: [], col: [], uv: [], nor: [], edge: [] }, cols = Math.floor((W - 1) / step), rows = Math.floor((D - 1) / step);
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
       const q = [[c, r], [c + 1, r], [c + 1, r + 1], [c, r + 1]].map(([a, b]) => [a * step, b * step, field(a * step, b * step)]), poly = [];
       if (q.every(p => p[2] <= 0)) continue;
-      q.forEach((a, i) => {
-        const b = q[(i + 1) % 4];
-        if (a[2] > 0) poly.push(a);
-        if (a[2] > 0 !== b[2] > 0) { const t = a[2] / (a[2] - b[2]); poly.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
-      });
+      q.forEach((a, i) => { const b = q[(i + 1) % 4]; if (a[2] > 0) poly.push(a); if (a[2] > 0 !== b[2] > 0) { const t = a[2] / (a[2] - b[2]); poly.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); } });
       for (let i = 1; i < poly.length - 1; i++) for (const p of [poly[0], poly[i], poly[i + 1]]) {
-        const h = height(p[0], p[1]), n = V(height(p[0] - 0.5, p[1]) - height(p[0] + 0.5, p[1]), 1, height(p[0], p[1] + 0.5) - height(p[0], p[1] - 0.5)).normalize(), X = toX(p[0]), Z = toZ(p[1]);
-        data.pos.push(X, h, Z); data.nor.push(n.x, n.y, n.z); data.uv.push(X / tile, -Z / tile); data.col.push(...shade(p[0], p[1], h)); data.edge.push(room(p[0], p[1]));
+        const y = height(p[0], p[1]), n = V(height(p[0] - 0.5, p[1]) - height(p[0] + 0.5, p[1]), 1, height(p[0], p[1] + 0.5) - height(p[0], p[1] - 0.5)).normalize(), X = toX(p[0]), Z = toZ(p[1]);
+        data.pos.push(X, y, Z); data.nor.push(n.x, n.y, n.z); data.uv.push(X / tile, -Z / tile); data.col.push(...shade(p[0], p[1], y)); data.edge.push(3);
       }
     }
     return data;
   }
-  const floorTint = linear(look.floor), wallTint = linear(look.wall), capTint = linear(look.cap), roofTint = linear(look.roof), rockTint = linear(look.rock), grassTint = linear(look.grass);
-  mesh(sheet((c, r) => room(c, r) + 0.4, 0.5, level, (c, r) => mixed(floorTint, wallTint, (drift(c / 19, r / 19) - 0.35) * 0.6), 8), kit.floor, false, true);
-
-  // Walls are one side view (offset towards the floor, height, colour) pulled along each outline.
-  // Heights are kept as "ground + share of wall height", so walls can rise and sink.
-  const lifts = { base: [], share: [], ground: [] }, faces = { pos: [], col: [], uv: [] }, strip = { pos: [], col: [], uv: [] }, stripLifts = { base: [], share: [] };
-  const dark = scaled(mixed(wallTint, floorTint, 0.6), 0.42), body = scaled(wallTint, 1.12), rim = scaled(capTint, 1.0);
-  function pull(loop, profile, top, hole) {
-    const n = loop.length, s = Math.sign(area(loop));
-    const side = loop.map((a, i) => { const b = loop[(i + 1) % n], l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [-(b[1] - a[1]) / l * s, (b[0] - a[0]) / l * s]; }); // points into the loop
-    const corner = loop.map((_, i) => { const a = side[(i + n - 1) % n], b = side[i], k = Math.max(0.35, 1 + a[0] * b[0] + a[1] * b[1]); return [(a[0] + b[0]) / k, (a[1] + b[1]) / k]; });
-    const inward = hole ? -1 : 1; // towards the floor
-    let along = 0;
-    loop.forEach((a, i) => {
-      const b = loop[(i + 1) % n], len = Math.hypot(b[0] - a[0], b[1] - a[1]), parts = Math.max(1, Math.ceil(len / 1.6)), ca = corner[i], cb = corner[(i + 1) % n];
-      for (let j = 0; j < parts; j++) {
-        const ends = [j / parts, (j + 1) / parts].map(t => ({ p: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], o: [ca[0] + (cb[0] - ca[0]) * t, ca[1] + (cb[1] - ca[1]) * t], u: (along + len * t) / 8 }));
-        for (const e of ends) { e.g = level(e.p[0], e.p[1]); e.t = top === null ? e.g : Math.max(top, e.g - 0.4); }
-        for (let k = 0; k < profile.length - 1; k++) {
-          const [o1, up1, dy1] = profile[k], [o2, up2, dy2, color] = profile[k + 1], glow = color === "strip", to = glow ? strip : faces, lift = glow ? stripLifts : lifts;
-          const at = (e, o, up, dy) => ({ x: toX(e.p[0] + e.o[0] * o * inward), z: toZ(e.p[1] + e.o[1] * o * inward), base: (up ? e.t : e.g) + dy, up, g: e.g, u: e.u, v: up ? null : dy });
-          const q = [at(ends[0], o1, up1, dy1), at(ends[1], o1, up1, dy1), at(ends[1], o2, up2, dy2), at(ends[0], o2, up2, dy2)];
-          const order = s * inward > 0 ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3];
-          for (const w of order) {
-            const p = q[w];
-            to.pos.push(p.x, p.base, p.z); lift.base.push(p.base); lift.share.push(p.up); to.uv.push(p.u, 0);
-            if (!glow) { lifts.ground.push(p.g); to.col.push(...color); } else to.col.push(1, 1, 1);
-          }
-        }
-      }
-      along += len;
-    });
-  }
-  // [offset, 1 = hangs from the top, height above that, colour of the face leading here]
-  const face = [[0.10, 0, -0.3], [0.10, 0, 0.38, dark], [0.02, 0, 0.44, dark], [0.02, 1, -0.44, body], [0.05, 1, -0.44, body], [0.05, 1, -0.36, "strip"], [0.13, 1, -0.32, rim], [0.13, 1, 0, rim]];
-  for (const l of outer) pull(l, [...face, [-0.55, 1, 0, rim], [-0.55, 1, -0.4, rim], [-0.48, 1, -0.4, body], [-0.48, 0, -1.2, body]], null, false);
-  const roofs = [];
-  for (const l of holes) {
-    const ground = l.flatMap((a, i) => { const b = l[(i + 1) % l.length]; return [level(...a), level((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)]; }).sort((p, q) => p - q);
-    const size = Math.abs(area(l)), top = ground[Math.floor(ground.length * 0.75)] + (size > 60 ? 0.35 + chance(size, 1) * 0.7 : 0);
-    pull(l, [...face, [-0.42, 1, 0, rim], [-0.42, 1, -0.45, body]], top, true);
-    roofs.push({ l, top, size });
-  }
-  const wallMesh = mesh(faces, kit.wall, true, true), stripMesh = mesh(strip, kit.strip, false, false);
-  const roofMesh = new T.Group(); // sits at the walls' height
-  group.add(roofMesh);
-  const looks = [];
-  for (const { l, top, size } of roofs) {
-    const flat = size < 22 || (size > 90 && chance(size, 2) > 0.62), tint = flat ? scaled(mixed(wallTint, floorTint, 0.5), 0.8) : scaled(mixed(roofTint, wallTint, chance(size, 5) * 0.25), 1.05), data = { pos: [], col: [], uv: [] };
-    const long = l.reduce((m, a, i) => { const b = l[(i + 1) % l.length], e = Math.hypot(b[0] - a[0], b[1] - a[1]); return e > m[0] ? [e, Math.atan2(b[1] - a[1], b[0] - a[0])] : m; }, [0, 0])[1];
-    const pts = l.map(p => new T.Vector2(p[0], p[1]));
-    if (T.ShapeUtils.isClockWise(pts)) pts.reverse();
-    // tiled roofs rise towards the middle of the building
-    const rise = (c, r) => flat ? 0 : Math.min(2.2, Math.max(0, -room(c, r) - 0.42) * 0.42);
-    const split = (a, b, c, depth) => {
-      if (depth) { const ab = mid(a, b), bc = mid(b, c), ca = mid(c, a); split(a, ab, ca, depth - 1); split(ab, b, bc, depth - 1); split(ca, bc, c, depth - 1); split(ab, bc, ca, depth - 1); return; }
-      for (const p of [a, b, c]) {
-        const u = p.x * Math.cos(long) + p.y * Math.sin(long), v = -p.x * Math.sin(long) + p.y * Math.cos(long);
-        data.pos.push(toX(p.x), top - 0.42 + rise(p.x, p.y), toZ(p.y)); data.uv.push(u / (flat ? 8 : 4), v / (flat ? 8 : 4)); data.col.push(...tint);
-      }
-    };
-    const mid = (a, b) => new T.Vector2((a.x + b.x) / 2, (a.y + b.y) / 2), deep = flat ? 0 : size > 150 ? 4 : 3;
-    if (flat) for (const [a, b, c] of T.ShapeUtils.triangulateShape(pts, [])) split(pts[a], pts[b], pts[c], 0);
-    else { // an even grid cut to the building, so the ridge stays straight
-      const xs = l.map(p => p[0]), ys = l.map(p => p[1]), local = sheetOver(Math.min(...xs) - 1, Math.min(...ys) - 1, Math.max(...xs) + 1, Math.max(...ys) + 1, l);
-      for (const t of local) split(t[0], t[1], t[2], 0);
-    }
-    const g = new T.BufferGeometry();
-    g.setAttribute("position", new T.Float32BufferAttribute(data.pos, 3)); g.setAttribute("uv", new T.Float32BufferAttribute(data.uv, 2)); g.setAttribute("color", new T.Float32BufferAttribute(data.col, 3));
-    g.computeVertexNormals();
-    const m = new T.Mesh(g, flat ? kit.flat : kit.roof);
-    m.castShadow = m.receiveShadow = true;
-    roofMesh.add(m);
-    looks.push({ l, top, size, flat, rise, long });
-  }
-  function inside(l, x, y) { let k = false; l.forEach((a, i) => { const b = l[(i + 1) % l.length]; if (a[1] > y !== b[1] > y && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) k = !k; }); return k; }
-  function sheetOver(ax, ay, bx, by, l) {
-    const out = [], step = 0.7, value = (x, y) => { const e = -room(x, y) - 0.36; return inside(l, x, y) ? e : -Math.abs(e) - 0.01; };
-    for (let y = ay; y < by; y += step) for (let x = ax; x < bx; x += step) {
-      const q = [[x, y], [x + step, y], [x + step, y + step], [x, y + step]].map(([a, b]) => [a, b, value(a, b)]), poly = [];
-      q.forEach((a, i) => { const b = q[(i + 1) % 4]; if (a[2] > 0) poly.push(new T.Vector2(a[0], a[1])); if (a[2] > 0 !== b[2] > 0) { const t = a[2] / (a[2] - b[2]); poly.push(new T.Vector2(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)); } });
-      for (let i = 1; i < poly.length - 1; i++) out.push([poly[0], poly[i], poly[i + 1]]);
-    }
-    return out;
-  }
-
   // ---- the island: a grassy ledge, then rock that disappears into the cloud
   const ledge = (c, r) => 4.2 + (drift(c / 7, r / 7) - 0.4) * 3.4, shore = (c, r) => land(c, r) + ledge(c, r);
-  const bank = (c, r) => { const e = Math.max(0, -land(c, r)); return level(c, r) - 0.12 - 0.05 * e * e + (drift(c / 2.5, r / 2.5) - 0.5) * 0.35 * Math.min(1, e / 1.5); };
-  mesh(sheet((c, r) => Math.min(shore(c, r), 0.1 - land(c, r)), 0.5, bank, (c, r) => mixed(scaled(grassTint, 0.62 + drift(c / 1.7, r / 1.7) * 0.55), rockTint, Math.min(1, Math.max(0, 1.1 - shore(c, r)) ** 1.5)), 6), kit.grass, false, true);
+  const bank = (c, r) => { const e = Math.max(0, -land(c, r)); return level(c, r) - 0.5 - 0.05 * e * e + (drift(c / 2.5, r / 2.5) - 0.5) * 0.35 * Math.min(1, e / 1.5); };
+  mesh(sheet((c, r) => Math.min(shore(c, r), 1.0 - land(c, r)), 0.5, bank, (c, r) => mixed(scaled(grassTint, 0.62 + drift(c / 1.7, r / 1.7) * 0.55), rockTint, Math.min(1, Math.max(0, 1.1 - shore(c, r)) ** 1.5)), 6), kit.grass, false, true);
   { const field = new Float32Array(W * D);
     for (let r = 0; r < D; r++) for (let c = 0; c < W; c++) field[r * W + c] = shore(c, r);
     const data = { pos: [], col: [], uv: [] };
@@ -280,60 +288,63 @@ function buildArena(cells, look, kit) {
     mesh(data, kit.rock, false, true);
   }
 
-  // ---- decoration, only where nobody walks: roof units, bushes and small trees
-  const props = { vents: [], glass: [], trunks: [], leaves: [] }, near = Math.max(W, D);
-  for (const { l, top, size, flat, long } of looks) {
-    if (!flat || size < 22) continue;
-    const xs = l.map(p => p[0]), ys = l.map(p => p[1]);
-    for (let i = 0; i < Math.min(26, size / 26); i++) {
-      const x = Math.min(...xs) + chance(i, size) * (Math.max(...xs) - Math.min(...xs)), y = Math.min(...ys) + chance(size, i + 3) * (Math.max(...ys) - Math.min(...ys)), k = chance(i + 9, size + 4);
-      if (!inside(l, x, y) || room(x, y) > -2.4) continue;
-      const green = k > 0.72;
-      if (green) props.leaves.push([x, y, top + 0.2, 1.0 + k * 0.6, 1]);
-      else (k > 0.42 ? props.glass : props.vents).push([x, y, top - 0.42, 1 + k * 2.2, 0.5 + chance(i, 7) * 0.9, 1 + chance(i, 8) * 1.6, long]);
-    }
-  }
-  for (let i = 0; i < near * 3.2; i++) {
-    const c = chance(i, 11) * W, r = chance(i, 12) * D, e = -land(c, r), k = chance(i, 13);
-    if (e < 1.5 || shore(c, r) < 0.8) continue;
-    if (k > 0.55) { const h = 1.1 + k * 1.2; props.trunks.push([c, r, bank(c, r), h]); props.leaves.push([c, r, bank(c, r) + h, 1.1 + k * 0.9, 0]); }
-    else props.leaves.push([c, r, bank(c, r) + 0.15, 0.5 + k, 0]);
-  }
-  const o = new T.Object3D(), tone = new T.Color();
-  const many = (shape, material, list, put, parent) => {
-    if (!list.length) return;
-    const m = new T.InstancedMesh(shape, material, list.length);
-    list.forEach((p, i) => { o.rotation.set(0, 0, 0); o.scale.set(1, 1, 1); put(p, i); o.updateMatrix(); m.setMatrixAt(i, o.matrix); m.setColorAt(i, tone); });
-    m.castShadow = m.receiveShadow = true;
-    m.frustumCulled = false;
-    parent.add(m);
-  };
-  const box = new T.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), blob = T.mergeVertices(new T.IcosahedronGeometry(1, 4).deleteAttribute("normal").deleteAttribute("uv")), bp = blob.attributes.position;
-  for (let i = 0; i < bp.count; i++) { const p = V(bp.getX(i), bp.getY(i), bp.getZ(i)), k = 0.70 + drift(p.x * 2.1 + 7 + p.z, p.y * 2.3 + p.z * 1.7 + 5) * 0.62 + drift(p.x * 6 + 3, p.y * 6 + p.z * 5) * 0.16; bp.setXYZ(i, p.x * k, p.y * k * 0.86, p.z * k); }
+  // a few bushes on the grass
+  const leaves = [], o = new T.Object3D(), tone = new T.Color(), blob = T.mergeVertices(new T.IcosahedronGeometry(1, 3).deleteAttribute("normal").deleteAttribute("uv")), bp = blob.attributes.position;
+  for (let i = 0; i < bp.count; i++) { const p = V(bp.getX(i), bp.getY(i), bp.getZ(i)), k = 0.72 + drift(p.x * 2.1 + 7 + p.z, p.y * 2.3 + p.z * 1.7 + 5) * 0.6; bp.setXYZ(i, p.x * k, p.y * k * 0.86, p.z * k); }
   blob.computeVertexNormals();
-  const stand = ([x, y, h, w, t, d, a]) => { o.position.set(toX(x), h, toZ(y)); o.rotation.y = a; o.scale.set(w, t, d); };
-  many(box, kit.metal, props.vents, p => { stand(p); tone.set(look.cap).multiplyScalar(0.55); }, roofMesh);
-  many(box, kit.glass, props.glass, p => { stand([...p.slice(0, 4), 0.22, p[5], p[6]]); tone.set(0xffffff); }, roofMesh);
-  many(new T.CylinderGeometry(0.09, 0.15, 1, 7).translate(0, 0.5, 0), kit.bark, props.trunks, ([c, r, h, t]) => { o.position.set(toX(c), h, toZ(r)); o.scale.set(1, t, 1); tone.set(0x6b5140); }, group);
-  const leafy = roof => many(blob, kit.leaf, props.leaves.filter(p => p[4] === roof), ([c, r, h, s], i) => { o.position.set(toX(c), h + s * 0.5, toZ(r)); o.rotation.set(0, i, 0); o.scale.set(s, s * (0.8 + chance(i, 2) * 0.3), s); tone.set(look.grass).multiplyScalar(0.75 + chance(i, 5) * 0.6); }, roof ? roofMesh : group);
-  leafy(0); leafy(1);
+  for (let i = 0; i < Math.max(W, D) * 1.6; i++) { const c = chance(i, 11) * W, r = chance(i, 12) * D; if (-land(c, r) > 1.6 && shore(c, r) > 0.8) leaves.push([c, r, bank(c, r), 0.45 + chance(i, 13) * 0.7]); }
+  if (leaves.length) {
+    const m = new T.InstancedMesh(blob, kit.leaf, leaves.length);
+    leaves.forEach(([c, r, y, s], i) => { o.position.set(toX(c), y + s * 0.4, toZ(r)); o.rotation.set(0, i, 0); o.scale.setScalar(s); o.updateMatrix(); m.setMatrixAt(i, o.matrix); tone.set(look.grass).multiplyScalar(0.75 + chance(i, 5) * 0.6); m.setColorAt(i, tone); });
+    m.castShadow = m.receiveShadow = true; m.frustumCulled = false;
+    group.add(m);
+  }
 
   // ---- walls rise when the camera comes close, and sink for the overview
   let tall = -1;
-  function setWalls(h) {
-    if (Math.abs(h - tall) < 0.004) return false;
-    tall = h;
-    const p = wallMesh.geometry.attributes.position, uv = wallMesh.geometry.attributes.uv, q = stripMesh.geometry.attributes.position;
-    for (let i = 0; i < p.count; i++) { const y = lifts.base[i] + lifts.share[i] * h; p.array[i * 3 + 1] = y; uv.array[i * 2 + 1] = (y - lifts.ground[i]) / 4; }
-    for (let i = 0; i < q.count; i++) q.array[i * 3 + 1] = stripLifts.base[i] + stripLifts.share[i] * h;
-    p.needsUpdate = uv.needsUpdate = q.needsUpdate = true;
-    roofMesh.position.y = h;
+  const moving = [[wallMesh, solid], [roofMesh, roofs]].map(([m, d]) => ({ m, base: Float32Array.from(d.pos.filter((_, i) => i % 3 === 1)), share: d.share, ground: d.ground }));
+  function setWalls(height) {
+    if (Math.abs(height - tall) < 0.004) return false;
+    tall = height;
+    for (const { m, base, share, ground } of moving) {
+      const p = m.geometry.attributes.position, uv = m.geometry.attributes.uv;
+      for (let i = 0; i < base.length; i++) { const y = base[i] + share[i] * height; p.array[i * 3 + 1] = y; if (!Number.isNaN(ground[i])) uv.array[i * 2 + 1] = (y - ground[i]) / 4; }
+      p.needsUpdate = uv.needsUpdate = true;
+    }
+    if (lintelMesh) { // the beam over an opening only shows once the walls are taller than it
+      const p = lintelMesh.geometry.attributes.position;
+      lintelMesh.visible = height > LINTEL + 0.1;
+      for (let i = 0; i < p.count; i++) p.array[i * 3 + 1] = lintels.ground[i] + (lintels.share[i] ? height : LINTEL);
+      p.needsUpdate = true;
+    }
     return true;
   }
-  setWalls(2);
-  for (const m of [wallMesh, stripMesh]) { m.geometry.computeVertexNormals(); m.geometry.computeBoundingSphere(); } // only once the walls stand up
-  return { group, heightAt, openAt, setWalls, room: (X, Z) => room(toC(X), toR(Z)),
-    box: { cx: toX(W / 2 - 0.5), cz: toZ(D / 2 - 0.5), w: W - 2 * pad, d: D - 2 * pad, size: Math.max(W, D) - 2 * (pad - 7) },
+  setWalls(1.7);
+  for (const m of [wallMesh, roofMesh, lintelMesh]) if (m) { m.geometry.computeBoundingSphere(); m.frustumCulled = false; }
+
+  // ---- questions the rest of the app asks
+  const index = (X, Z) => { const c = Math.floor((X - X0) / S), r = Math.floor((Z0 - Z) / S); return c < 0 || r < 0 || c >= w || r >= h ? -1 : r * w + c; };
+  function heightAt(X, Z, near) { // near: the height somebody was at, to tell two floors apart
+    const i = index(X, Z);
+    if (i < 0 || !kind[i]) return middle;
+    const low = walk(i) ? smooth[i] : smooth[i], up = upper[i];
+    return near !== undefined && !Number.isNaN(up) && Math.abs(up - near) < Math.abs(low - near) ? up : low;
+  }
+  const openAt = (X, Z) => { const i = index(X, Z); return i >= 0 && walk(i); };
+  function sees(ax, az, bx, bz, ya = heightAt(ax, az), yb = heightAt(bx, bz)) { // from one person's eyes to another's head
+    const n = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.12), y1 = ya + 1.55, y2 = yb + 1.45;
+    for (let k = 2; k < n - 1; k++) {
+      const t = k / n, i = index(ax + (bx - ax) * t, az + (bz - az) * t), y = y1 + (y2 - y1) * t;
+      if (i >= 0 && air(i)) continue; // straight over an open drop
+      if (i < 0 || !kind[i] || kind[i] === KIND.wall) return false;
+      if (kind[i] === KIND.low || kind[i] === KIND.opening ? y < top[i] || (kind[i] === KIND.opening && y > top[i] - SILL + LINTEL + 0.6) : y < smooth[i] - 0.05) return false;
+      const u = upper[i];
+      if (u - SLAB < y && y < u) return false;
+    }
+    return true;
+  }
+  return { group, heightAt, openAt, sees, setWalls, zero, room: (X, Z) => { const i = index(X, Z); return i < 0 ? 0 : room[i]; }, upperAt: (X, Z) => { const i = index(X, Z); return i < 0 ? NaN : upper[i]; }, top: Math.max(middle, highest),
+    box: (() => { let a = w, b = 0, c = h, d = 0; for (let i = 0; i < N; i++) if (kind[i]) { const x = i % w, r = (i - x) / w; a = Math.min(a, x); b = Math.max(b, x); c = Math.min(c, r); d = Math.max(d, r); } const bw = (b - a) * S, bd = (d - c) * S; return { cx: X0 + (a + b) / 2 * S, cz: Z0 - (c + d) / 2 * S, w: bw, d: bd, size: Math.max(bw, bd) + 10, middle }; })(),
     dispose() { group.traverse(m => { m.geometry?.dispose(); m.dispose?.(); }); } };
 }
 
@@ -350,7 +361,7 @@ function arenaKit(sky) {
       sh.fragmentShader = sh.fragmentShader.replace("#include <common>", `#include <common>\nvarying vec3 vPlace; varying vec3 vUp; uniform vec3 uMist; uniform float uCalm; uniform sampler2D uNoise; ${vertex ? "varying float vEdge;" : ""}`)
         .replace("#include <color_fragment>", `#include <color_fragment>\n${color}\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(.3, .6, .1))) * vec3(.34, .42, .56), uCalm);`)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>\n${rough}`)
-        .replace("#include <opaque_fragment>", m.userData.mist ? "#include <opaque_fragment>\nfloat deep = smoothstep(-7., -27., vPlace.y); gl_FragColor.rgb = mix(gl_FragColor.rgb, uMist * .62, deep);" : "#include <opaque_fragment>");
+        .replace("#include <opaque_fragment>", m.userData.mist ? "#include <opaque_fragment>\nfloat deep = smoothstep(-9., -29., vPlace.y); gl_FragColor.rgb = mix(gl_FragColor.rgb, uMist * .62, deep);" : "#include <opaque_fragment>");
     };
     m.customProgramCacheKey = () => color + rough + !!m.userData.mist; // without this, all of them would share one shader
     return m;
@@ -360,8 +371,7 @@ function arenaKit(sky) {
     diffuseColor.rgb *= .70 + wide * .62; diffuseColor.rgb *= mix(vec3(1.), vec3(.74, .78, .86), smoothstep(.5, .72, stain) * .6);
     diffuseColor.rgb *= mix(.50, 1., smoothstep(.0, 1.15 + stain * 1.4, vEdge)); // dirt gathers along the walls
     float gutter = smoothstep(.10, .0, abs(vEdge - .62)); diffuseColor.rgb *= 1. - gutter * .42;
-    float slope = 1. - normalize(vUp).y; float rise = vPlace.y / .24, tread = fract(rise); // steep ground is drawn as steps
-    diffuseColor.rgb *= mix(1., mix(.60, 1.12, smoothstep(.0, .35, tread)), smoothstep(.035, .075, slope));`,
+`,
     `float wet = smoothstep(.56, .70, texture2D(uNoise, vPlace.xz * .021 + .6).b) * .7; roughnessFactor = mix(roughnessFactor, .30, wet); diffuseColor.rgb *= 1. - wet * .22;`);
   const grass = patch(std({ map: s.rock.map, normalMap: s.rock.normalMap, normalScale: bumps(0.5), roughness: 0.95 }), true, "diffuseColor.rgb *= 1.35 + texture2D(uNoise, vPlace.xz * .3).g * .7;");
   const rock = std({ ...s.rock, normalScale: bumps(1.3) });
@@ -372,6 +382,7 @@ function arenaKit(sky) {
     wall: patch(std({ ...s.plaster, normalScale: bumps(0.8) }), false, "diffuseColor.rgb *= .82 + texture2D(uNoise, vPlace.xz * .03 + vPlace.y * .05).b * .42;"),
     roof: patch(std({ ...s.tiles, normalScale: bumps(1.2) }), false, "diffuseColor.rgb *= .86 + texture2D(uNoise, vPlace.xz * .05).b * .5;"),
     flat: patch(std({ ...s.plaster, normalScale: bumps(0.6) }), false, "diffuseColor.rgb *= .72 + texture2D(uNoise, vPlace.xz * .04).b * .6;"),
+    deck: Object.assign(patch(std({ ...s.plaster, normalScale: bumps(0.5) }), false, "diffuseColor.rgb *= .95;"), { transparent: true, opacity: 0.72, depthWrite: true }),
     strip: new T.MeshBasicMaterial({ color: 0xffffff }),
     metal: new T.MeshStandardMaterial({ roughness: 0.42, metalness: 0.65 }),
     glass: new T.MeshStandardMaterial({ color: 0x20313d, roughness: 0.08, metalness: 0.9 }),

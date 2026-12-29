@@ -8,6 +8,8 @@ import heapq
 import math
 from collections import defaultdict
 
+import numpy as np
+
 from app.players import role
 from app.utility import number
 
@@ -64,10 +66,7 @@ class Matches:
         if not keys:
             return None
         short, name = keys[0][:4], self.store.rounds[keys[0]]["map"]
-        known, died = defaultdict(list), {}
-        for key in keys:
-            for pid in self.store.rounds[key]["guns"]:
-                known[pid] += self.store.tracks.get((*short, pid), [])
+        known, died = defaultdict(list), {}  # known: exact places. Fed by casts and kills; the feed's own positions join later
         kills = []
         for r in sorted(self.kills[short], key=lambda r: number(r["seconds_into_round"]) or 0):
             t = number(r["seconds_into_round"])
@@ -96,11 +95,21 @@ class Matches:
         for key in keys:
             info = self.store.rounds[key]
             for pid, (player, agent, guns) in info["guns"].items():
-                marks = sorted({(max(0, t), x, y) for t, x, y in known[pid] if t <= died.get(pid, 1e9) + 0.05})
+                ways = self.ways(name)
+                feed = [m for m in self.store.tracks.get((*short, pid), []) if not ways or ways.inside(m[1], m[2])]  # it sometimes parks people far outside the map
+                marks = join_marks(feed, known[pid], died.get(pid, 1e9) + 0.05)
                 if marks:
                     people.append({"id": pid, "name": player, "agent": agent, "role": role(agent), "team": info["team"], "side": info["side"],
                                    "gun": guns[-1] if guns else "", "died": died.get(pid), "known": len({round(m[0]) for m in marks}),
                                    "path": self.walk(name, marks)})
+        paths = {p["id"]: p["path"] for p in people}
+
+        def level(pid, t, x, y):  # which floor somebody was on
+            before = [q for q in paths.get(pid, []) if q[0] <= t + 0.05]
+            return round(ways.height(x, y, before[-1][3] if before else None)) if ways else 0
+        ways = self.ways(name)
+        for k in kills:
+            k["z"], k["z2"] = level(k["killer"], k["t"], k["x"], k["y"]), level(k["victim"], k["t"], k["x2"], k["y2"])
         end = max([k["t"] for k in kills] + [c["t"] for c in casts] + [m[0] for p in people for m in p["path"]] + [10]) + 2
         events = [e for e in self.store.moments.get(short, []) if e["t"] <= end + 5]
         answer = {"players": people, "kills": kills, "casts": sorted(casts, key=lambda c: c["t"]), "events": events, "length": round(end, 1),
@@ -111,66 +120,180 @@ class Matches:
         return answer
 
     # ---- estimating the walk between two known positions
-    def floor(self, name):
+    def ways(self, name):
         if name not in self.floors:
-            cells = self.store.floor.get(name, set())
-            self.floors[name] = {(x + a, y + b) for x, y in cells for a in (-1, 0, 1) for b in (-1, 0, 1)}
+            shape = self.store.shapes.get(name)
+            self.floors[name] = Ways(*shape[:5]) if shape else None
         return self.floors[name]
 
     def walk(self, name, marks):
-        floor, path = self.floor(name), [marks[0]]
+        """[seconds, x, y, height in cm] along the estimated walk."""
+        ways = self.ways(name)
+        if not ways:
+            return [[round(t, 2), round(x), round(y), 0] for t, x, y in marks]
+        z = ways.height(marks[0][1], marks[0][2])
+        path = [(*marks[0], z)]
         for a, b in zip(marks, marks[1:]):
             gap, far = b[0] - a[0], math.hypot(b[1] - a[1], b[2] - a[2]) / 100
-            if gap <= 0 or far < 2:
-                path.append(b)
+            if gap <= 0 or far < 0.6:
+                z = ways.height(b[1], b[2], z)
+                path.append((*b, z))
                 continue
-            route = [(a[1], a[2])] + route_between(floor, a, b) + [(b[1], b[2])]
-            steps = [math.dist(p, q) / 100 for p, q in zip(route, route[1:])]
-            length = sum(steps)
+            route = ways.route(a[1:], z, b[1:])
+            steps = [math.dist(p[:2], q[:2]) / 100 for p, q in zip(route, route[1:])]
+            length = sum(steps) or 0.01
+            if length / gap > 11:  # nobody runs that fast: a teleport or a dash
+                z = ways.height(b[1], b[2], z)
+                path += [(b[0] - 0.02, *path[-1][1:]), (*b, z)]
+                continue
             begin = max(a[0], b[0] - length / RUN)  # wait first, then run and arrive on time
             if begin > a[0] + 0.1:
-                path.append((begin, a[1], a[2]))
+                path.append((begin, a[1], a[2], z))
             walked = 0
             for p, step in zip(route[1:], steps):
                 walked += step
-                path.append((begin + (b[0] - begin) * walked / length, p[0], p[1]))
-        return [[round(t, 2), round(x), round(y)] for t, x, y in path]
+                path.append((begin + (b[0] - begin) * walked / length, *p))
+            z = route[-1][2]
+        return [[round(t, 2), round(x), round(y), round(z)] for t, x, y, z in path]
 
 
-def clear(floor, a, b):
-    n = max(1, int(math.dist(a, b) * 2))
-    return all((int(a[0] + 0.5 + (b[0] - a[0]) * i / n), int(a[1] + 0.5 + (b[1] - a[1]) * i / n)) in floor for i in range(n + 1))
-
-
-def route_between(floor, a, b):
-    """Corners of the shortest way over the floor (A*), or nothing if it is a straight line."""
-    start, goal = (int(a[1] // 100), int(a[2] // 100)), (int(b[1] // 100), int(b[2] // 100))
-    if clear(floor, start, goal) or start not in floor or goal not in floor:
-        return []
-    best, came, todo = {start: 0}, {}, [(0, start)]
-    while todo:
-        _, now = heapq.heappop(todo)
-        if now == goal:
+def join_marks(feed, exact, end):
+    """All usable positions of one player, in order. The feed repeats an old position
+    until it has a new one, so only the first time a position appears is trusted, and
+    not at all right beside an exact one."""
+    exact = sorted({(max(0, t), x, y) for t, x, y in exact if t <= end})
+    fresh, last = [], None
+    for t, x, y in sorted(feed):
+        if t > end:
             break
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                nxt = (now[0] + dx, now[1] + dy)
-                if (dx or dy) and nxt in floor and (now[0] + dx, now[1]) in floor and (now[0], now[1] + dy) in floor:  # no cutting corners
-                    cost = best[now] + math.hypot(dx, dy)
-                    if cost < best.get(nxt, 1e9):
-                        best[nxt], came[nxt] = cost, now
-                        heapq.heappush(todo, (cost + math.dist(nxt, goal), nxt))
-    if goal not in came:
-        return []
-    cells = [goal]
-    while cells[-1] in came:
-        cells.append(came[cells[-1]])
-    cells.reverse()
-    corners, i = [], 0
-    while i < len(cells) - 1:  # keep only the corners, so nobody walks in zigzags
-        j = len(cells) - 1
-        while j > i + 1 and not clear(floor, cells[i], cells[j]):
-            j -= 1
-        corners.append(cells[j])
-        i = j
-    return [(x * 100 + 50, y * 100 + 50) for x, y in corners[:-1]]
+        if last is None or math.dist(last, (x, y)) > 60:
+            fresh.append((max(0, t), x, y))
+        last = (x, y)
+    times = [m[0] for m in exact]
+    keep = [m for m in fresh if not any(abs(m[0] - t) < 1.2 for t in times) or m[0] == 0 and not (times and times[0] == 0)]
+    out = []
+    for m in sorted(keep + exact):
+        if out and m not in exact and math.dist(out[-1][1:], m[1:]) / 100 > 8 * max(0.1, m[0] - out[-1][0]) and m[0] - out[-1][0] < 1.2:
+            continue  # a late update that no run could explain
+        out.append(m)
+    return out
+
+
+class Ways:
+    """Finds the shortest way over the real floors of a map: up stairs, round
+    walls, and down from ledges. Works on squares of 60 cm, on up to two levels."""
+    STEP = 3
+
+    def __init__(self, corner, cell, kind, h0, h1):
+        n = self.STEP
+        self.cell, self.corner = cell, corner
+        can = np.isin(kind, (1, 2, 6))
+        self.can, self.low, self.up = can, h0.astype(int), h1.astype(int)
+        middle = np.s_[n // 2::n, n // 2::n]
+        self.nodes = np.where(can[middle], self.low[middle], -32000).tolist()
+        self.upper = self.up[middle].tolist()
+        self.size, self.known = (len(self.nodes), len(self.nodes[0])), {}
+
+    def square(self, x, y):
+        return int(x // self.cell) - int(self.corner[0]), int(y // self.cell) - int(self.corner[1])
+
+    def inside(self, x, y):
+        a, b = self.square(x, y)
+        return 0 <= a < self.can.shape[0] and 0 <= b < self.can.shape[1]
+
+    def height(self, x, y, near=None):
+        """Floor height at a place. near = the height before, to choose between two floors."""
+        a, b = self.square(x, y)
+        if not (0 <= a < self.can.shape[0] and 0 <= b < self.can.shape[1]):
+            return near or 0
+        low, up = int(self.low[a, b]), int(self.up[a, b])
+        if up > -32000 and (low == -32000 or near is not None and abs(up - near) < abs(low - near)):
+            return up
+        return low if low > -32000 else near or 0
+
+    def straight(self, a, z, b):
+        """Walks in a straight line if nothing is in the way. Returns the height at the end, or None."""
+        n = max(1, int(math.dist(a, b) / 15))
+        for i in range(1, n + 1):
+            x, y = a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n
+            p, q = self.square(x, y)
+            if not (0 <= p < self.can.shape[0] and 0 <= q < self.can.shape[1]):
+                return None
+            here = self.height(x, y, z)
+            if not (self.can[p, q] or self.up[p, q] > -32000) or here - z > 45 or z - here > 120:
+                return None
+            z = here
+        return z
+
+    def closest(self, x, y):
+        a, b = (v // self.STEP for v in self.square(x, y))
+        for r in range(0, 5):
+            ring = [(p, q) for p in range(a - r, a + r + 1) for q in range(b - r, b + r + 1)
+                    if max(abs(p - a), abs(q - b)) == r and 0 <= p < self.size[0] and 0 <= q < self.size[1]
+                    and (self.nodes[p][q] > -32000 or self.upper[p][q] > -32000)]
+            if ring:
+                return min(ring, key=lambda s: math.dist(s, (a, b)))
+        return None
+
+    def place(self, node):
+        n = self.STEP
+        return (node[0] * n + n // 2 + int(self.corner[0]) + 0.5) * self.cell, (node[1] * n + n // 2 + int(self.corner[1]) + 0.5) * self.cell
+
+    def route(self, a, z, b):
+        end = self.straight(a, z, b)
+        if end is not None:
+            return [(*a, z), (*b, end)]
+        start, goal = self.closest(*a), self.closest(*b)
+        middle = self.search(start, z, goal) if start and goal else None
+        if not middle:
+            return [(*a, z), (*b, self.height(*b, z))]
+        points, out, i = [(*a, z)] + [(*self.place(s), s[2]) for s in middle], [(*a, z)], 0
+        points.append((*b, self.height(*b, middle[-1][2])))
+        while i < len(points) - 1:  # keep only the corners, so nobody walks in zigzags
+            j = min(len(points) - 1, i + 24)
+            while j > i + 1 and self.straight(points[i][:2], points[i][2], points[j][:2]) is None:
+                j -= max(1, (j - i) // 4)
+            j = max(j, i + 1)
+            out.append(points[j])
+            i = j
+        return out
+
+    def search(self, start, z, goal):
+        low, up = self.nodes[start[0]][start[1]], self.upper[start[0]][start[1]]
+        first = (*start, up if up > -32000 and (low == -32000 or abs(up - z) < abs(low - z)) else low)
+        if (first, goal) in self.known:
+            return self.known[(first, goal)]
+        best, came, todo, found = {first: 0}, {}, [(0, first)], None
+        while todo and len(best) < 26000:
+            _, now = heapq.heappop(todo)
+            if now[:2] == goal:
+                found = now
+                break
+            for da, db in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+                p, q = now[0] + da, now[1] + db
+                if not (0 <= p < self.size[0] and 0 <= q < self.size[1]):
+                    continue
+                if da and db and self.nodes[now[0] + da][now[1]] == -32000 and self.nodes[now[0]][now[1] + db] == -32000:
+                    continue
+                for there in (self.nodes[p][q], self.upper[p][q]):
+                    if there == -32000:
+                        continue
+                    climb = there - now[2]
+                    if climb > 200 or climb < -900:
+                        continue
+                    # walking is easy, jumping onto things and dropping down cost extra
+                    cost = best[now] + (1.414 if da and db else 1) + (0 if climb < 72 else 8 if climb < 125 else 40) + (3 if climb < -110 else 0)
+                    node = (p, q, there)
+                    if cost < best.get(node, 1e9):
+                        best[node], came[node] = cost, now
+                        heapq.heappush(todo, (cost + math.dist((p, q), goal), node))
+        path = None
+        if found:
+            path = [found]
+            while path[-1] in came:
+                path.append(came[path[-1]])
+            path.reverse()
+        if len(self.known) > 20000:
+            self.known.clear()
+        self.known[(first, goal)] = path
+        return path

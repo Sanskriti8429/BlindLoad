@@ -59,7 +59,7 @@ def make_handler(store, problem=""):
                 name, kind = PAGES[url.path]
                 return self.reply(200, (PROJECT / "web" / name).read_bytes(), kind)
             if url.path in ("/api/options", "/api/utility", "/api/operator", "/api/radar", "/api/radar/games", "/api/radar/expect",
-                            "/api/brief", "/api/advice", "/api/lineup", "/api/player", "/api/replay", "/api/ground",
+                            "/api/brief", "/api/advice", "/api/lineup", "/api/player", "/api/replay", "/api/ground", "/api/shape",
                             "/api/matches", "/api/match", "/api/round"):
                 if store is None:
                     return self.send(503, {"problem": problem})
@@ -77,6 +77,9 @@ def make_handler(store, problem=""):
                     return self.send(200 if answer else 404, answer)
                 if url.path == "/api/ground":
                     return self.send(200, {"floor": store.ground.get(filters.get("map"), [])})
+                if url.path == "/api/shape":
+                    answer = store.shapes.send(filters.get("map", ""))
+                    return self.send(200 if answer else 404, answer)
                 if url.path == "/api/advice":
                     answer = advisor.advise(filters)
                     return self.send(200 if answer else 400, answer)
