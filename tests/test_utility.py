@@ -129,3 +129,18 @@ def test_landmarks_find_starts_and_sites():
     found = landmarks(rows)
     assert [(p["kind"], p["x"]) for p in found[:2]] == [("attacker", 100), ("defender", 9000)]
     assert sorted(p["y"] for p in found[2:]) == [-3000, 3000]
+
+
+def test_letters_only_for_known_maps():
+    from app.utility import letter_sites
+    sites = lambda: [{"kind": "site", "text": "Spike site", "x": x, "y": 0} for x in (10, 90, 50)]
+    assert [p["text"] for p in letter_sites("haven", sites())] == ["C site", "A site", "B site"]
+    assert {p["text"] for p in letter_sites("ascent", sites())} == {"Spike site"}
+
+
+def test_broken_map_file_falls_back_to_a_simple_map(tmp_path):
+    from app.shapes import Shapes
+    (tmp_path / "maps").mkdir()
+    (tmp_path / "maps" / "haven.npz").write_bytes(b"stopped halfway")
+    shape = Shapes(tmp_path, {"haven": [(0, 0, 0), (1, 0, 0)]}).get("haven")
+    assert shape[5] is None and (shape[2] == 1).sum() == 50  # two squares of a metre, each 5 by 5
