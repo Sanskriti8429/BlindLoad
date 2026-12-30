@@ -61,15 +61,22 @@ def landmarks(rows):
     return out
 
 
-# Letters of the sites, from the top of the map to the bottom. Only maps we could confirm are listed.
-SITE_ORDER = {"haven": "ABC"}
+# Which letter belongs to which site, on a map drawn the way the game draws it.
+# "up" lists the sites from top to bottom, "across" from left to right. Checked against written map guides.
+SITE_ORDER = {
+    "abyss": ("up", "AB"), "ascent": ("up", "AB"), "bind": ("across", "BA"), "breeze": ("across", "BA"),
+    "corrode": ("up", "AB"), "fracture": ("across", "BA"), "haven": ("up", "ABC"), "icebox": ("up", "BA"),
+    "lotus": ("across", "CBA"), "pearl": ("across", "BA"), "split": ("up", "AB"), "summit": ("across", "BA"),
+    "sunset": ("across", "BA"),
+}
 
 
 def letter_sites(name, places):
-    """Turns "Spike site" into "A site" where the letters are known."""
-    sites = sorted((p for p in places if p["kind"] == "site"), key=lambda p: -p["x"])
-    if len(sites) == len(SITE_ORDER.get(name, "")):
-        for p, letter in zip(sites, SITE_ORDER[name]):
+    """Turns "Spike site" into "A site". Left alone if a map is new or one of its sites was not found."""
+    way, letters = SITE_ORDER.get(name, ("up", ""))
+    sites = sorted((p for p in places if p["kind"] == "site"), key=lambda p: -p["x"] if way == "up" else p["y"])
+    if len(sites) == len(letters):
+        for p, letter in zip(sites, letters):
             p["text"] = f"{letter} site"
     return places
 
@@ -282,15 +289,15 @@ class Store:
 
     def where(self, map_name, x, y):
         """A place in words, from the nearest landmark."""
-        near = sorted((math.hypot(p["x"] - x, p["y"] - y) / 100, p["kind"]) for p in self.places.get(map_name, []))
-        sites = [d for d, kind in near if kind == "site"]
-        if sites and sites[0] < 12:
-            return "on a spike site"
+        near = sorted((math.hypot(p["x"] - x, p["y"] - y) / 100, p["kind"], p["text"]) for p in self.places.get(map_name, []))
+        sites = [(d, "a spike site" if text == "Spike site" else text) for d, kind, text in near if kind == "site"]
+        if sites and sites[0][0] < 12:
+            return f"on {sites[0][1]}"
         if near and near[0][1] != "site" and near[0][0] < 15:
             return f"at the {near[0][1]}s' start"
-        if sites and sites[0] < 28:
-            return "just outside a spike site"
-        starts = {kind: d for d, kind in near if kind != "site"}
+        if sites and sites[0][0] < 28:
+            return f"just outside {sites[0][1]}"
+        starts = {kind: d for d, kind, _ in near if kind != "site"}
         if len(starts) == 2:
             a, d = starts["attacker"], starts["defender"]
             return "between the spike sites" if 0.7 < a / d < 1.4 else "on the attackers' side of the map" if a < d else "on the defenders' side of the map"

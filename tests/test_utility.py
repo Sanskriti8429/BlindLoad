@@ -135,11 +135,17 @@ def test_landmarks_find_starts_and_sites():
     assert sorted(p["y"] for p in found[2:]) == [-3000, 3000]
 
 
-def test_letters_only_for_known_maps():
+def test_site_letters():
     from app.utility import letter_sites
-    sites = lambda: [{"kind": "site", "text": "Spike site", "x": x, "y": 0} for x in (10, 90, 50)]
-    assert [p["text"] for p in letter_sites("haven", sites())] == ["C site", "A site", "B site"]
-    assert {p["text"] for p in letter_sites("ascent", sites())} == {"Spike site"}
+    down = lambda *xs: [{"kind": "site", "text": "Spike site", "x": x, "y": 0} for x in xs]
+    across = lambda *ys: [{"kind": "site", "text": "Spike site", "x": 0, "y": y} for y in ys]
+    text = lambda name, sites: [p["text"] for p in letter_sites(name, sites)]
+    assert text("haven", down(10, 90, 50)) == ["C site", "A site", "B site"]  # top to bottom
+    assert text("ascent", down(10, 90)) == ["B site", "A site"]
+    assert text("bind", across(10, 90)) == ["B site", "A site"]  # left to right
+    assert text("lotus", across(90, 10, 50)) == ["A site", "C site", "B site"]
+    assert text("lotus", across(90, 10)) == ["Spike site"] * 2  # one site is missing, so don't guess
+    assert text("a new map", down(10, 90)) == ["Spike site"] * 2
 
 
 def test_broken_map_file_falls_back_to_a_simple_map(tmp_path):

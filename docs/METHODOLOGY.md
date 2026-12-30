@@ -93,7 +93,7 @@ A multinomial logistic regression, written in NumPy, predicts a save (under 10,0
 
 ## The 3D map
 
-Spike sites are where the spike was planted most. Starting areas are where each side stood when the buy phase began.
+Spike sites are where the spike was planted most. Their letters (A, B, C) are not in the data: we took the order from written map guides, and a map with a missing site keeps the plain name "Spike site". Starting areas are where each side stood when the buy phase began.
 
 `core/build_maps.py` works out the shape of 12 maps in squares of 20 cm. It uses two things from the hackathon data and nothing from the game's own files:
 

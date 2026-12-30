@@ -553,7 +553,7 @@ function createWorld(stage) {
       tag.className = "sign " + p.kind;
       tag.textContent = p.text;
       labels.append(tag);
-      return { at, tag };
+      return { at, tag, site, aside: ASIDE[0], shown: "" };
     });
     wake();
   }
@@ -646,8 +646,17 @@ function createWorld(stage) {
   const spot = new T.Vector3(), eyeWas = new T.Matrix4(), lensWas = new T.Matrix4();
   function pinTo(tag, at, lift, shift = "-50%,-50%") { // moves a label to its place on screen
     spot.copy(at); spot.y += lift; spot.project(camera);
-    const to = `translate(${shift}) translate(${((spot.x + 1) / 2 * wide).toFixed(1)}px,${((1 - spot.y) / 2 * tall).toFixed(1)}px)`;
+    const x = (spot.x + 1) / 2 * wide, y = (1 - spot.y) / 2 * tall, to = `translate(${shift}) translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
     if (tag.at !== to) tag.style.transform = tag.at = to;
+    return [x, y];
+  }
+  const ASIDE = [[0, 0], [0, 32], [0, -34], [66, 0], [-66, 0], [66, 32], [-66, 32], [0, 64]];
+  function pinSite(s, names) { // steps aside when a player's name would cover the letter of the site
+    const [x, y] = pinTo(s.tag, s.at, 2.8), free = ([dx, dy], more = 0) => names.every(n => Math.abs(n[0] - x - dx) > 62 + more || Math.abs(n[1] - 18 - y - dy) > 31 + more);
+    if (s.aside !== ASIDE[0] && free(ASIDE[0], 14)) s.aside = ASIDE[0]; // back home once there is plenty of room
+    if (!free(s.aside)) s.aside = ASIDE.find(a => free(a)) || s.aside;
+    const [dx, dy] = s.aside, to = dx || dy ? `${dx}px ${dy}px` : "";
+    if (s.shown !== to) s.tag.style.translate = s.shown = to;
   }
   function loop(t) {
     const resting = t > awake && !flight && !filming && clock === null && !showreel;
@@ -699,8 +708,9 @@ function createWorld(stage) {
     finish.draw(scene, camera);
     if (arena?.group.visible && stage.classList.contains("arriving")) requestAnimationFrame(() => stage.classList.remove("arriving"));
     for (const s of labelled) pinTo(s.tag, s.at, s.high || s.column.scale.y * 0.62);
-    if (!filming) for (const a of cast.values()) pinTo(a.tag, a.at, 2.15 * size, "-50%,-100%");
-    for (const s of signs) pinTo(s.tag, s.at, 2.8);
+    const names = [];
+    if (!filming) for (const a of cast.values()) { const at = pinTo(a.tag, a.at, 2.15 * size, "-50%,-100%"); if (!a.tag.classList.contains("down")) names.push(at); }
+    for (const s of signs) if (s.site) pinSite(s, names); else pinTo(s.tag, s.at, 2.8);
   }
 
   function resize() {
