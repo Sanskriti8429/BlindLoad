@@ -247,13 +247,24 @@ function shapeOf(map) {
   return shapes.get(map);
 }
 let mapShape = null;
+function simpleShape(cells, map) { // one floor with walls round it, from the squares where players were seen
+  const xs = cells.map(c => c[0]), ys = cells.map(c => c[1]), x0 = Math.min(...xs) - 2, y0 = Math.min(...ys) - 2, h = (Math.max(...xs) - x0 + 3) * 5, w = (Math.max(...ys) - y0 + 3) * 5;
+  const kind = new Uint8Array(w * h), h0 = new Int16Array(w * h).fill(-32000), h1 = h0.slice();
+  const fill = (x, y, k, up) => { for (let a = 0; a < 5; a++) for (let b = 0; b < 5; b++) { const i = ((x - x0) * 5 + a) * w + (y - y0) * 5 + b; if (kind[i] !== 1) { kind[i] = k; h0[i] = Math.max(h0[i], up); } } };
+  for (const [x, y, up] of cells) fill(x, y, 1, Math.round((up || 0) * 100));
+  for (const [x, y, up] of cells) for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) fill(x + a, y + b, 3, Math.round((up || 0) * 100));
+  return { map, w, h, cell: 20, corner: [x0 * 5, y0 * 5], kind, h0, h1, facts: null, old: true };
+}
 async function setGround(cells, map) {
-  const next = map && cells.length ? await shapeOf(map) : null;
+  const next = map && cells.length ? await shapeOf(map).catch(() => null) || simpleShape(cells, map) : null;
   mapShape = next;
   world?.ground(next);
   let note = $("simple-map");
-  if (!note && world) { note = document.createElement("p"); note.id = "simple-map"; note.textContent = "Simple map. To see stairs, boxes, windows and upper levels, run: python core/build_maps.py"; document.querySelector(".stage").append(note); }
-  if (note) note.hidden = !next || !!next.facts;
+  if (!note && world) { note = document.createElement("p"); note.id = "simple-map"; document.querySelector(".stage").append(note); }
+  if (note) {
+    note.hidden = !next || !!next.facts;
+    note.textContent = next?.old ? "An old copy of BlindLoad is still running. Close every terminal, then run: python app/server.py" : "Simple map. To see stairs, boxes, windows and upper levels, run: python core/build_maps.py";
+  }
   world?.places(atlas[map] || []);
 }
 
@@ -469,19 +480,24 @@ const store = { // small things worth keeping between visits; some browsers bloc
   set(key, value) { try { localStorage.setItem("blindload-" + key, JSON.stringify(value)); } catch { /* not kept */ } },
 };
 // A small raised picture of a map, for tiles, in that map's own colours
+const drawn = new Map(); // each map's picture is drawn once
 function outline(canvas, cells, name) {
   const w = canvas.width = canvas.clientWidth * 2, h = canvas.height = canvas.clientHeight * 2, g = canvas.getContext("2d");
   if (!w || !cells?.length) return;
+  const had = drawn.get(name);
+  if (had && had.width === w && had.height === h) { g.drawImage(had, 0, 0); return; }
+  drawn.set(name, canvas);
+  const fine = cells.some(c => c[0] % 1 || c[1] % 1), size = n => fine ? n > 1.3 ? 0.44 : n > 1 ? 0.6 : 0.27 : n;
   const look = typeof lookOf === "function" ? lookOf(name) : null, css = (n, k = 1) => `rgb(${[n >> 16, n >> 8 & 255, n & 255].map(v => Math.min(255, Math.round(v * k))).join()})`;
   const at = cells.map(([x, y]) => [y * 0.98 - x * 0.17, (-x * 0.98 - y * 0.17) * 0.66]), xs = at.map(p => p[0]), ys = at.map(p => p[1]); // seen from an angle
   const x0 = Math.min(...xs), y0 = Math.min(...ys), k = Math.min(w / (Math.max(...xs) - x0 + 5), h / (Math.max(...ys) - y0 + 9));
   const ox = (w - k * (Math.max(...xs) - x0)) / 2, oy = (h - k * (Math.max(...ys) - y0 + 4)) / 2;
-  const layer = (lift, color, big) => { g.fillStyle = color; for (const [x, y] of at) g.fillRect(ox + (x - x0) * k - k * big, oy + (y - y0) * k - k * big * 0.8 + lift * k, k * big * 2, k * big * 1.6); };
+  const layer = (lift, color, wide) => { const big = size(wide); g.fillStyle = color; g.beginPath(); for (const [x, y] of at) g.rect(ox + (x - x0) * k - k * big, oy + (y - y0) * k - k * big * 0.8 + lift * k, k * big * 2, k * big * 1.6); g.fill(); };
   const stone = look ? look.floor : 0x9fb2c4;
   g.filter = `blur(${Math.round(k * 1.6)}px)`; layer(8, "rgba(6,12,28,.55)", 1.2); g.filter = "none";
   for (let i = 9; i > 1; i--) layer(i * 0.55, css(look ? look.rock : 0x5c6b7c, 0.72 - i * 0.045), 1.45);
-  layer(0.4, css(look ? look.wall : 0xdfe8f0, 1.06), 1.45);
-  layer(0.6, css(stone, 0.94), 0.92);
+  layer(0.4, css(look ? look.cap : 0xdfe8f0, 1), 1.45);
+  layer(fine ? 0.75 : 0.6, css(stone, 0.94), 0.92);
 }
 function mapTile(name, note, thumb, onPick) {
   const b = document.createElement("button"), c = make(b, "canvas");

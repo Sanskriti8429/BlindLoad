@@ -515,7 +515,9 @@ def shape(points, series, shots):
 def build(job):
     name, points, series, shots, out = job
     corner, kind, h0, h1, facts = shape(points, series, shots)
-    np.savez_compressed(out / f"{name}.npz", corner=corner, cell=CELL, kind=kind, h0=h0, h1=h1, facts=json.dumps(facts))
+    part = out / f"{name}.part.npz"  # written under another name first, so a stopped run leaves no broken file
+    np.savez_compressed(part, corner=corner, cell=CELL, kind=kind, h0=h0, h1=h1, facts=json.dumps(facts))
+    part.replace(out / f"{name}.npz")
     return name, facts
 
 

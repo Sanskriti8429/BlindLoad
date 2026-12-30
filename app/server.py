@@ -134,10 +134,13 @@ def main():
     except MissingData as e:
         problem = str(e)
         print(f"CHECK: {problem} Run core/parse_match.py first.")
+    ThreadingHTTPServer.allow_reuse_address = sys.platform != "win32"  # Windows would let two copies share a port, and the old one would answer
     try:
         server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(store, problem))
     except OSError:
-        raise SystemExit(f"Port {args.port} is busy. Try: python app/server.py --port {args.port + 1}")
+        raise SystemExit(f"Another copy of BlindLoad is still running (port {args.port} is busy).\n"
+                         "Close every other terminal, then run this again.\n"
+                         f"If something else uses that port: python app/server.py --port {args.port + 1}")
     address = f"http://127.0.0.1:{args.port}"
     print(f"\nBlindLoad is running at {address}\nPress Ctrl+C to stop.")
     if not args.no_open:

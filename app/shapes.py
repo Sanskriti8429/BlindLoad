@@ -5,6 +5,7 @@ seen: one floor with walls round it. The app says which of the two it is showing
 """
 import base64
 import json
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -20,13 +21,29 @@ class Shapes:
     def get(self, name):
         """corner, cell size, kinds, heights, upper heights, facts. Row = game x, column = game y."""
         if name not in self.kept:
-            path = self.folder / f"{name}.npz"
-            if path.exists() and name.replace(" ", "").isalnum():
-                with np.load(path) as d:
-                    self.kept[name] = (d["corner"], int(d["cell"]), d["kind"], d["h0"], d["h1"], json.loads(str(d["facts"])))
-            else:
-                self.kept[name] = self.simple(self.ground.get(name) or [])
+            self.kept[name] = self.load(name) or self.simple(self.ground.get(name) or [])
         return self.kept[name]
+
+    def load(self, name):
+        path = self.folder / f"{name}.npz"
+        if not name.replace(" ", "").isalnum() or not path.exists():
+            return None
+        try:
+            with np.load(path) as d:
+                return d["corner"], int(d["cell"]), d["kind"], d["h0"], d["h1"], json.loads(str(d["facts"]))
+        except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile) as e:  # for example, stopped halfway through building
+            print(f"CHECK: the map file for {name} can't be read ({e}). Run core/build_maps.py again.")
+            return None
+
+    def thumb(self, name):
+        """The floor in squares of 1.2 metres, counted in units of 3 metres like the simple ones."""
+        shape = self.get(name)
+        if not shape or not shape[5]:
+            return None
+        kind = shape[2]
+        a, b = kind.shape[0] // 6, kind.shape[1] // 6
+        floor = np.isin(kind[:a * 6, :b * 6], (FLOOR, STAIRS, OPENING, LOW)).reshape(a, 6, b, 6).mean((1, 3)) > 0.5
+        return (np.argwhere(floor) * 0.4).round(1).tolist()
 
     @staticmethod
     def simple(cells):

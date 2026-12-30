@@ -92,11 +92,15 @@ function buildArena(shape, look, kit) {
     group.add(m);
     return m;
   }
-  const floorTint = linear(look.floor), wallTint = linear(look.wall), capTint = linear(look.cap), rockTint = linear(look.rock), grassTint = linear(look.grass), boxTint = mixed(linear(look.roof), linear(0xc98b52), 0.6);
-  const floors = fresh(), solid = fresh(), roofs = fresh(), decks = fresh(), glow = fresh();
+  const floorTint = linear(look.floor), wallTint = linear(look.wall), capTint = linear(look.cap), rockTint = linear(look.rock), grassTint = linear(look.grass), boxTint = mixed(linear(look.roof), linear(0xc98b52), 0.6), crateTints = look.crates.map(linear);
+  // boxes that touch belong together and share a colour
+  const crateOf = new Int16Array(N).fill(-1);
+  { let n = 0; for (let i = 0; i < N; i++) if (kind[i] === KIND.box && crateOf[i] < 0) { const todo = [i]; crateOf[i] = n; while (todo.length) { const j = todo.pop(); for (const o of [j - 1, j + 1, j - w, j + w]) if (kind[o] === KIND.box && crateOf[o] < 0 && Math.abs(top[o] - top[j]) < 0.35) { crateOf[o] = n; todo.push(o); } } n++; } }
+  const crateTint = i => crateTints[Math.floor(chance(crateOf[i], 3) * crateTints.length)];
+  const floors = fresh(), solid = fresh(), roofs = fresh(), decks = fresh(), glow = fresh(), crates = fresh();
   const tint = i => { // higher floors are lighter, so levels are easy to tell apart
     const k = kind[i], up = Math.max(0, Math.min(1, smooth[i] / Math.max(2, highest)));
-    if (k === KIND.box) return mixed(boxTint, wallTint, 0.12 + 0.2 * up);
+    if (k === KIND.box) return scaled(crateTint(i), 1.1);
     const base = mixed(scaled(floorTint, 1.0), scaled(capTint, 1.25), up * 0.8);
     return k === KIND.stairs ? mixed(base, capTint, 0.35) : base;
   };
@@ -130,7 +134,7 @@ function buildArena(shape, look, kit) {
     const edges = [dirt(r, c), dirt(r, c + n), dirt(r + n, c + n), dirt(r + n, c)];
     if (k === KIND.wall) lid(roofs, r, c, n, ys, hush[i] < 0.42 ? scaled(capTint, 0.95) : scaled(mixed(wallTint, floorTint, 0.55), 0.42), 1, 8, edges, nor);
     else if (k === KIND.low || k === KIND.opening) lid(roofs, r, c, n, ys, k === KIND.low ? scaled(boxTint, 0.9) : scaled(capTint, 0.9), 0, 8, edges, nor);
-    else lid(floors, r, c, n, ys, tint(i), 0, 8, edges, nor);
+    else lid(k === KIND.box ? crates : floors, r, c, n, ys, tint(i), 0, k === KIND.box ? 2 : 8, edges, nor);
   }
 
   // upright faces between two heights
@@ -154,10 +158,16 @@ function buildArena(shape, look, kit) {
       upright(solid, p, q, b, foot, 0, 0, dark, normal, g); upright(solid, p, q, foot, most, 0, 1, body, normal, g); upright(solid, p, q, most, a, 1, 1, rim, normal, g);
       return;
     }
-    const color = k === KIND.box ? scaled(boxTint, 0.86) : k === KIND.low ? scaled(boxTint, 0.8) : k === KIND.opening ? body : k === KIND.stairs ? scaled(drop, 1.25) : drop;
+    if (k === KIND.box) { // the sides of a crate, with planks or ribs that start at the floor
+      const from = crates.uv.length;
+      upright(crates, p, q, b, a, 0, 0, crateTint(i), normal, g);
+      for (let n = from; n < crates.uv.length; n += 2) { crates.uv[n] *= 4; crates.uv[n + 1] = crates.uv[n + 1] * 2 - g / 2; }
+      return;
+    }
+    const color = k === KIND.low ? scaled(boxTint, 0.8) : k === KIND.opening ? body : k === KIND.stairs ? scaled(drop, 1.25) : drop;
     if (a[0] - b[0] < 0.36 && a[1] - b[1] < 0.36) { upright(solid, p, q, b, a, 0, 0, color, normal, g); return; }
     const lip = plus(a, -0.09);
-    upright(solid, p, q, b, lip, 0, 0, color, normal, g); upright(solid, p, q, lip, a, 0, 0, k === KIND.box ? scaled(boxTint, 1.35) : rim, normal, g);
+    upright(solid, p, q, b, lip, 0, 0, color, normal, g); upright(solid, p, q, lip, a, 0, 0, rim, normal, g);
     if (k === KIND.opening) upright(glow, p, q, plus(a, -0.07), plus(a, -0.01), 0, 0, [1, 1, 1], normal, g);
   }
   const lintels = fresh();
@@ -183,11 +193,85 @@ function buildArena(shape, look, kit) {
       }
     }
   }
-  mesh(floors, kit.floor, true, true);
+  mesh(floors, look.ground === "soft" ? kit.soft : kit.floor, true, true);
+  if (crates.pos.length) mesh(crates, look.metal ? kit.container : kit.crate, true, true);
   const wallMesh = mesh(solid, kit.wall, true, true), roofMesh = mesh(roofs, kit.flat, true, true);
   if (decks.pos.length) mesh(decks, kit.deck, true, true);
   if (glow.pos.length) mesh(glow, kit.strip, false, false);
   const lintelMesh = lintels.pos.length ? mesh(lintels, kit.wall, true, true) : null;
+
+  // ---- roofs: every solid block is a building, so it gets a roof in the style of its map
+  const cover = fresh(), START = 0.5, onTop = [];
+  {
+    // how deep inside a block every square is, in metres (exact distance, one direction at a time)
+    const line = (f, n) => { const v = [0], z = [-1e9, 1e9], out = new Float32Array(n); let k = 0; for (let q = 1; q < n; q++) { let x; do { x = (f[q] + q * q - f[v[k]] - v[k] * v[k]) / (2 * q - 2 * v[k]); } while (x <= z[k] && --k > -1); v[++k] = q; z[k] = x; z[k + 1] = 1e9; } k = 0; for (let q = 0; q < n; q++) { while (z[k + 1] < q) k++; out[q] = (q - v[k]) ** 2 + f[v[k]]; } return out; };
+    const deep = new Float32Array(N), base = new Float32Array(N).fill(-1e6);
+    for (let i = 0; i < N; i++) deep[i] = kind[i] === KIND.wall ? 1e6 : 0;
+    for (let c = 0; c < w; c++) { const f = new Float32Array(h); for (let r = 0; r < h; r++) f[r] = deep[r * w + c]; const o = line(f, h); for (let r = 0; r < h; r++) deep[r * w + c] = o[r]; }
+    for (let r = 0; r < h; r++) deep.set(line(deep.slice(r * w, r * w + w), w), r * w);
+    for (let i = 0; i < N; i++) deep[i] = Math.max(0, Math.sqrt(Math.min(1e6, deep[i])) - 0.5) * S;
+    // the roof rests on the highest wall close by, then the steps between are evened out
+    const R = 6, widest = (from, step) => { const to = new Float32Array(N).fill(-1e6); for (let i = 0; i < N; i++) if (deep[i]) for (let e = -R; e <= R; e++) { const j = i + e * step; if (deep[j] && from[j] > to[i]) to[i] = from[j]; } return to; };
+    const walls = new Float32Array(N).fill(-1e6);
+    for (let i = 0; i < N; i++) if (deep[i]) walls[i] = smooth[i];
+    base.set(widest(widest(walls, 1), w));
+    for (let pass = 0; pass < 8; pass++) for (const step of [1, w]) { const was = base.slice(); for (let i = 3 * w; i < N - 3 * w; i++) if (deep[i]) { let t = 0, n = 0; for (const e of [-3, -1, 0, 1, 3]) if (deep[i + e * step]) { t += was[i + e * step]; n++; } base[i] = t / n; } }
+    // one building has one roof height, unless it runs down a slope
+    { const seen = new Uint8Array(N);
+      for (let i = 0; i < N; i++) if (deep[i] > 0.75 && !seen[i]) {
+        const all = [i]; seen[i] = 1;
+        for (let k = 0; k < all.length; k++) for (const o of [all[k] - 1, all[k] + 1, all[k] - w, all[k] + w]) if (!seen[o] && deep[o] > 0.75) { seen[o] = 1; all.push(o); }
+        const ys = Float32Array.from(all, j => base[j]).sort(), lo = ys[Math.floor(ys.length * 0.1)], hi = ys[Math.floor(ys.length * 0.9)];
+        if (hi - lo > 2.6) continue;
+        for (const j of all) for (let a = -5; a <= 5; a++) for (let b = -5; b <= 5; b++) { const o = j + a * w + b; if (deep[o] && deep[o] <= 0.75 || o === j) base[o] = hi; }
+      } }
+    for (let pass = 0; pass < 3; pass++) for (const step of [1, w]) { const was = deep.slice(); for (let i = 2 * w; i < N - 2 * w; i++) if (was[i]) deep[i] = (was[i - step] + was[i] * 2 + was[i + step]) / 4; }
+    const style = look.roofs, rise = d => { // how high the roof is this far in
+      const e = d - START;
+      if (style === "tiled") return 0.10 + Math.min(e, 4.2) * 0.44;
+      if (style === "metal") return 0.12 + Math.min(e, 5) * 0.16;
+      if (style === "stone") { const n = e / 1.3, step = Math.min(3, Math.floor(n)), part = n - step; return 0.16 + (step + (step < 3 ? Math.max(0, Math.min(1, (part - 0.78) / 0.22)) : 0)) * 0.42; }
+      return 0.55 - (e > 0.35 ? Math.min(1, (e - 0.35) / 0.2) * 0.42 : 0); // flat, behind a low edge
+    };
+    const roofTint = linear(look.roof), edgeTint = scaled(capTint, 0.95), step = 2, put = (p, y, n, color, u, v) => { cover.pos.push(p[0], y, p[1]); cover.nor.push(...n); cover.col.push(...color); cover.uv.push(u, v); cover.share.push(1); cover.ground.push(NaN); };
+    const at = (r, c) => { const i = r * w + c; let d = 0, b = 0, n = 0, f = 1e6; for (const j of [i, i - 1, i - w, i - w - 1]) { d += deep[j]; if (deep[j]) { b += base[j]; f = Math.min(f, walls[j]); n++; } } return { x: X0 + c * S, z: Z0 - r * S, d: d / 4, b: n ? b / n : 0, f: n ? f : 0 }; };
+    for (let r = step; r + step < h; r += step) for (let c = step; c + step < w; c += step) {
+      const q = [at(r, c), at(r, c + step), at(r + step, c + step), at(r + step, c)];
+      if (q.every(p => p.d <= START)) continue;
+      const poly = [], cuts = [];
+      q.forEach((a, i) => { const b = q[(i + 1) % 4]; if (a.d > START) poly.push(a); if (a.d > START !== b.d > START && a.d && b.d) { const t = (START - a.d) / (b.d - a.d), m = k => a[k] + (b[k] - a[k]) * t, p = { x: m("x"), z: m("z"), d: START + 0.001, b: m("b"), f: Math.min(a.f, b.f) }; poly.push(p); cuts.push(p); } });
+      if (poly.length < 3) continue;
+      const y = p => p.b + rise(p.d), gx = (q[1].d + q[2].d - q[0].d - q[3].d), gz = (q[0].d + q[1].d - q[2].d - q[3].d), sideways = Math.abs(gx) > Math.abs(gz); // uphill direction
+      const e1 = poly[1], e0 = poly[0], e2 = poly[2], nn = V(e1.x - e0.x, y(e1) - y(e0), e1.z - e0.z).cross(V(e2.x - e0.x, y(e2) - y(e0), e2.z - e0.z)).normalize();
+      if (nn.y < 0) nn.negate();
+      const shade = style === "flat" && q[0].d < START + 0.4 ? edgeTint : scaled(roofTint, 0.92 + drift(c / 40, r / 40) * 0.2), tile = style === "tiled" ? 4 : style === "metal" ? 3 : 8;
+      for (let i = 1; i < poly.length - 1; i++) for (const p of [poly[0], poly[i], poly[i + 1]]) { const u = sideways ? p.z : p.x, v = sideways ? p.x * Math.sign(gx || 1) : p.z * Math.sign(gz || 1); put([p.x, p.z], y(p), [nn.x, nn.y, nn.z], shade, u / tile, v / tile); }
+      if (cuts.length === 2) { // the edge of the roof hangs down to the wall
+        const [a, b] = cuts, l = Math.hypot(b.x - a.x, b.z - a.z) || 1, out = [-gx, 0, -gz], ol = Math.hypot(gx, gz) || 1, n = [out[0] / ol, 0, out[2] / ol];
+        for (const [p, low] of [[a, 1], [b, 1], [b, 0], [a, 1], [b, 0], [a, 0]]) { const down = low * (y(p) - p.f + 0.3); put([p.x, p.z], y(p) - down, n, low ? wallTint : edgeTint, (p === a ? 0 : l) / 4, down / 4); }
+      }
+      if (cuts.length === 0 && q[0].d > 1.9 && chance(r, c) < (style === "tiled" ? 0.004 : 0.012)) onTop.push({ x: q[0].x, z: q[0].z, y: y(q[0]), d: q[0].d, s: chance(c, r), sideways });
+    }
+  }
+  const coverMesh = cover.pos.length ? mesh(cover, { tiled: kit.roof, metal: kit.sheet, stone: kit.flat, flat: kit.flat }[look.roofs], true, true) : null;
+  if (coverMesh) coverMesh.material.side = T.DoubleSide;
+  // ---- things on the roofs, where nobody can stand: chimneys, air conditioners or domes
+  const above = new T.Group();
+  group.add(above);
+  {
+    const kept = [], o = new T.Object3D(), shade = new T.Color();
+    for (const p of onTop) if (kept.length < 60 && kept.every(q => Math.hypot(q.x - p.x, q.z - p.z) > (look.machines ? 7 : 4.5))) kept.push(p);
+    const scatter = (list, shape, material, size, color) => {
+      if (!list.length) return;
+      const m = new T.InstancedMesh(shape, material, list.length);
+      list.forEach((p, i) => { const [a, b, c, up] = size(p); o.position.set(p.x, p.y + up, p.z); o.rotation.set(0, p.sideways ? Math.PI / 2 : 0, 0); o.scale.set(a, b, c); o.updateMatrix(); m.setMatrixAt(i, o.matrix); m.setColorAt(i, shade.set(color(p))); });
+      m.castShadow = m.receiveShadow = true; m.frustumCulled = false; above.add(m);
+    };
+    const cube = new T.BoxGeometry(1, 1, 1);
+    if (look.chimneys) { scatter(kept, cube, kit.plain, () => [0.62, 1.5, 0.5, 0.2], () => look.wall); scatter(kept, cube, kit.plain, () => [0.78, 0.12, 0.66, 0.98], () => look.cap); }
+    if (look.machines) { scatter(kept, cube, kit.metal, p => [1.1 + p.s, 0.75, 1.0, 0.37], () => 0xb9c2ca); scatter(kept, new T.CylinderGeometry(0.36, 0.36, 0.1, 16), kit.metal, () => [1, 1, 1, 0.78], () => 0x39434d); }
+    if (look.domes) { const wide = []; for (const p of kept) if (p.d > 2.4 && wide.length < 7 && wide.every(q => Math.hypot(q.x - p.x, q.z - p.z) > 13)) wide.push(p); scatter(wide, new T.SphereGeometry(1, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2), kit.plain, () => [1.9, 1.7, 1.9, 0.5], () => look.domes); scatter(wide, new T.CylinderGeometry(2.0, 2.1, 0.6, 28), kit.plain, () => [1, 1, 1, 0.25], () => look.cap); }
+  }
 
   // ---- the ground around it, on a rougher grid of one metre
   const pad = 12, W = Math.ceil(w * S) + 2 * pad, D = Math.ceil(h * S) + 2 * pad;
@@ -288,24 +372,43 @@ function buildArena(shape, look, kit) {
     mesh(data, kit.rock, false, true);
   }
 
-  // a few bushes on the grass
-  const leaves = [], o = new T.Object3D(), tone = new T.Color(), blob = T.mergeVertices(new T.IcosahedronGeometry(1, 3).deleteAttribute("normal").deleteAttribute("uv")), bp = blob.attributes.position;
-  for (let i = 0; i < bp.count; i++) { const p = V(bp.getX(i), bp.getY(i), bp.getZ(i)), k = 0.72 + drift(p.x * 2.1 + 7 + p.z, p.y * 2.3 + p.z * 1.7 + 5) * 0.6; bp.setXYZ(i, p.x * k, p.y * k * 0.86, p.z * k); }
-  blob.computeVertexNormals();
-  for (let i = 0; i < Math.max(W, D) * 1.6; i++) { const c = chance(i, 11) * W, r = chance(i, 12) * D; if (-land(c, r) > 1.6 && shore(c, r) > 0.8) leaves.push([c, r, bank(c, r), 0.45 + chance(i, 13) * 0.7]); }
-  if (leaves.length) {
-    const m = new T.InstancedMesh(blob, kit.leaf, leaves.length);
-    leaves.forEach(([c, r, y, s], i) => { o.position.set(toX(c), y + s * 0.4, toZ(r)); o.rotation.set(0, i, 0); o.scale.setScalar(s); o.updateMatrix(); m.setMatrixAt(i, o.matrix); tone.set(look.grass).multiplyScalar(0.75 + chance(i, 5) * 0.6); m.setColorAt(i, tone); });
-    m.castShadow = m.receiveShadow = true; m.frustumCulled = false;
-    group.add(m);
+  // ---- plants round the edge, outside the area people play in
+  {
+    const parts = { // each plant is one shape with its own colours, one unit is one metre
+      bush: () => { const blob = T.mergeVertices(new T.IcosahedronGeometry(1, 3).deleteAttribute("normal").deleteAttribute("uv")), p = blob.attributes.position; for (let i = 0; i < p.count; i++) { const v = V(p.getX(i), p.getY(i), p.getZ(i)), k = 0.72 + drift(v.x * 2.1 + 7 + v.z, v.y * 2.3 + v.z * 1.7 + 5) * 0.6; p.setXYZ(i, v.x * k * 0.8, v.y * k * 0.7 + 0.35, v.z * k * 0.8); } blob.computeVertexNormals(); return [[blob, look.plant === "none" ? 0xffffff : look.ground === "soft" ? 0x7f9455 : look.grass]]; },
+      pine: () => [[new T.CylinderGeometry(0.09, 0.15, 1.2, 6).translate(0, 0.6, 0), 0x5a4030], ...[0, 1, 2, 3].map(k => [new T.ConeGeometry(1.05 - k * 0.22, 1.25, 9).rotateY(k).translate(0, 1.35 + k * 0.72, 0), [0x2f5a40, 0x34654a, 0x3b7050, 0x457c58][k]])],
+      cypress: () => [[new T.CylinderGeometry(0.08, 0.1, 0.6, 6).translate(0, 0.3, 0), 0x5a4030], [new T.SphereGeometry(1, 10, 10).scale(0.48, 1.9, 0.48).translate(0, 2.3, 0), 0x3f6a3f]],
+      palm: () => { const out = []; for (let k = 0; k < 5; k++) out.push([new T.CylinderGeometry(0.11 - k * 0.008, 0.13 - k * 0.008, 0.82, 7).rotateZ(-0.05 * k).translate(0.05 * k * k * 0.8, 0.4 + k * 0.78, 0), k % 2 ? 0x8d6b48 : 0x9c7a55]); for (let k = 0; k < 9; k++) { const leaf = new T.PlaneGeometry(1.9, 0.42, 6, 2).rotateX(-Math.PI / 2).translate(0.95, 0, 0), p = leaf.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); p.setY(i, 0.35 * x - 0.36 * x * x - Math.abs(z) * 0.4); p.setZ(i, z * Math.sin(Math.min(1, x / 1.9 + 0.12) * Math.PI) * 1.2); } leaf.computeVertexNormals(); out.push([leaf.rotateY(k * 0.698).translate(0.62, 3.86, 0), k % 2 ? 0x4f8a3c : 0x5f9a45]); } return out; },
+      blossom: () => [[new T.CylinderGeometry(0.1, 0.18, 1.5, 7).translate(0, 0.75, 0), 0x5b4238], ...[[0, 2.2, 0, 0.95], [0.6, 1.9, 0.2, 0.7], [-0.55, 1.95, -0.25, 0.72], [0.1, 1.8, 0.62, 0.62]].map(([x, y, z, k]) => [new T.IcosahedronGeometry(k, 2).translate(x, y, z), 0xf2b3c8])],
+      cactus: () => [[new T.CapsuleGeometry(0.2, 1.7, 4, 9).translate(0, 1.0, 0), 0x5f8a55], [new T.CapsuleGeometry(0.13, 0.55, 4, 8).translate(0.46, 1.35, 0), 0x6a955e], [new T.CapsuleGeometry(0.12, 0.35, 4, 8).rotateZ(1.57).translate(0.3, 1.0, 0), 0x5f8a55], [new T.CapsuleGeometry(0.12, 0.4, 4, 8).translate(-0.42, 1.6, 0), 0x6a955e], [new T.CapsuleGeometry(0.11, 0.3, 4, 8).rotateZ(1.57).translate(-0.28, 1.3, 0), 0x5f8a55]],
+    };
+    const grow = (type, spots) => {
+      if (!spots.length) return;
+      const shape = T.mergeGeometries(parts[type]().map(([g, color]) => { g = g.index ? g.toNonIndexed() : g; g.deleteAttribute("uv"); const [a, b, c] = linear(color), col = new Float32Array(g.attributes.position.count * 3); for (let i = 0; i < col.length; i += 3) { col[i] = a; col[i + 1] = b; col[i + 2] = c; } g.setAttribute("color", new T.BufferAttribute(col, 3)); return g; }));
+      const m = new T.InstancedMesh(shape, kit.leaf, spots.length), o = new T.Object3D(), tone = new T.Color();
+      spots.forEach(([c, r, y, k], i) => { o.position.set(toX(c), y - 0.1, toZ(r)); o.rotation.set(0, i * 2.4, 0); o.scale.setScalar(k); o.updateMatrix(); m.setMatrixAt(i, o.matrix); m.setColorAt(i, tone.setScalar(0.8 + chance(i, 5) * 0.45)); });
+      m.castShadow = m.receiveShadow = true; m.frustumCulled = false;
+      group.add(m);
+    };
+    const low = [], high_ = [];
+    for (let i = 0; i < Math.max(W, D) * 9; i++) {
+      const c = chance(i, 11) * W, r = chance(i, 12) * D, off = -land(c, r);
+      const gc = Math.round((c - pad) / S), gr = Math.round((r - pad) / S);
+      if (off < 1.5 || shore(c, r) < 0.7 || [-7, 0, 7].some(a => [-7, 0, 7].some(b => gr + a >= 0 && gr + a < h && gc + b >= 0 && gc + b < w && shape.kind[(gr + a) * w + gc + b]))) continue;
+      if (look.plant !== "bush" && look.plant !== "none" && off > 2 && high_.every(q => Math.hypot(q[0] - c, q[1] - r) > 3.2)) high_.push([c, r, bank(c, r), 0.85 + chance(i, 13) * 0.45]);
+      else if (low.every(q => Math.hypot(q[0] - c, q[1] - r) > 1.5) && chance(i, 14) < 0.35) low.push([c, r, bank(c, r), 0.45 + chance(i, 13) * 0.6]);
+    }
+    grow("bush", low);
+    if (high_.length) grow(look.plant, high_);
   }
 
   // ---- walls rise when the camera comes close, and sink for the overview
   let tall = -1;
-  const moving = [[wallMesh, solid], [roofMesh, roofs]].map(([m, d]) => ({ m, base: Float32Array.from(d.pos.filter((_, i) => i % 3 === 1)), share: d.share, ground: d.ground }));
+  const moving = [[wallMesh, solid], [roofMesh, roofs], ...(coverMesh ? [[coverMesh, cover]] : [])].map(([m, d]) => ({ m, base: Float32Array.from(d.pos.filter((_, i) => i % 3 === 1)), share: d.share, ground: d.ground }));
   function setWalls(height) {
     if (Math.abs(height - tall) < 0.004) return false;
     tall = height;
+    above.position.y = height;
     for (const { m, base, share, ground } of moving) {
       const p = m.geometry.attributes.position, uv = m.geometry.attributes.uv;
       for (let i = 0; i < base.length; i++) { const y = base[i] + share[i] * height; p.array[i * 3 + 1] = y; if (!Number.isNaN(ground[i])) uv.array[i * 2 + 1] = (y - ground[i]) / 4; }
@@ -320,7 +423,7 @@ function buildArena(shape, look, kit) {
     return true;
   }
   setWalls(1.7);
-  for (const m of [wallMesh, roofMesh, lintelMesh]) if (m) { m.geometry.computeBoundingSphere(); m.frustumCulled = false; }
+  for (const m of [wallMesh, roofMesh, lintelMesh, coverMesh]) if (m) { m.geometry.computeBoundingSphere(); m.frustumCulled = false; }
 
   // ---- questions the rest of the app asks
   const index = (X, Z) => { const c = Math.floor((X - X0) / S), r = Math.floor((Z0 - Z) / S); return c < 0 || r < 0 || c >= w || r >= h ? -1 : r * w + c; };
@@ -379,6 +482,12 @@ function arenaKit(sky) {
   patch(rock, false, "diffuseColor.rgb *= 1.5;");
   return {
     calm: uCalm, floor, grass, rock,
+    soft: patch(std({ ...s.soft, normalScale: bumps(0.7) }), true, `
+      diffuseColor.rgb *= .84 + texture2D(uNoise, vPlace.xz * .011).b * .36; diffuseColor.rgb *= mix(.62, 1., smoothstep(.0, 1.3, vEdge));`),
+    crate: patch(std({ ...s.planks, normalScale: bumps(0.9) }), false, "diffuseColor.rgb *= .9 + texture2D(uNoise, vPlace.xz * .06).b * .4;"),
+    container: patch(std({ ...s.ribs, normalScale: bumps(0.9) }), false, "diffuseColor.rgb *= .88 + texture2D(uNoise, vPlace.xz * .05 + vPlace.y * .1).b * .4;"),
+    sheet: patch(std({ ...s.ribs, normalScale: bumps(0.7) }), false, "diffuseColor.rgb *= .92 + texture2D(uNoise, vPlace.xz * .04).b * .3;"),
+    plain: new T.MeshStandardMaterial({ roughness: 0.75 }),
     wall: patch(std({ ...s.plaster, normalScale: bumps(0.8) }), false, "diffuseColor.rgb *= .82 + texture2D(uNoise, vPlace.xz * .03 + vPlace.y * .05).b * .42;"),
     roof: patch(std({ ...s.tiles, normalScale: bumps(1.2) }), false, "diffuseColor.rgb *= .86 + texture2D(uNoise, vPlace.xz * .05).b * .5;"),
     flat: patch(std({ ...s.plaster, normalScale: bumps(0.6) }), false, "diffuseColor.rgb *= .72 + texture2D(uNoise, vPlace.xz * .04).b * .6;"),
@@ -387,6 +496,6 @@ function arenaKit(sky) {
     metal: new T.MeshStandardMaterial({ roughness: 0.42, metalness: 0.65 }),
     glass: new T.MeshStandardMaterial({ color: 0x20313d, roughness: 0.08, metalness: 0.9 }),
     bark: new T.MeshStandardMaterial({ roughness: 0.95 }),
-    leaf: new T.MeshStandardMaterial({ roughness: 0.8 }),
+    leaf: new T.MeshStandardMaterial({ roughness: 0.8, vertexColors: true, side: T.DoubleSide }),
   };
 }

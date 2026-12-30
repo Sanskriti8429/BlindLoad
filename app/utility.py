@@ -61,6 +61,19 @@ def landmarks(rows):
     return out
 
 
+# Letters of the sites, from the top of the map to the bottom. Only maps we could confirm are listed.
+SITE_ORDER = {"haven": "ABC"}
+
+
+def letter_sites(name, places):
+    """Turns "Spike site" into "A site" where the letters are known."""
+    sites = sorted((p for p in places if p["kind"] == "site"), key=lambda p: -p["x"])
+    if len(sites) == len(SITE_ORDER.get(name, "")):
+        for p, letter in zip(sites, SITE_ORDER[name]):
+            p["text"] = f"{letter} site"
+    return places
+
+
 class MissingData(Exception):
     pass
 
@@ -236,7 +249,7 @@ class Store:
             with open(place_file, newline="", encoding="utf-8") as f:
                 for r in csv.DictReader(f):
                     found[r["map"]].append((r["kind"], float(r["x"]), float(r["y"])))
-            self.places = {name: landmarks(rows) for name, rows in found.items()}
+            self.places = {name: letter_sites(name, landmarks(rows)) for name, rows in found.items()}
         self.floor = {name: tidy(cells) or cells for name, cells in self.floor.items()}
         self.ground = {name: ground(cells, heights[name]) for name, cells in self.floor.items()}
         self.shapes = Shapes(folder, self.ground)
@@ -284,8 +297,8 @@ class Store:
         return ""
 
     def thumb(self, map_name):
-        """A tiny outline of the map, in 3-metre squares."""
-        return sorted({(x // 3, y // 3) for x, y in self.floor.get(map_name, ())})
+        """A tiny outline of the map, in units of 3 metres."""
+        return self.shapes.thumb(map_name) or sorted({(x // 3, y // 3) for x, y in self.floor.get(map_name, ())})
 
     def options(self):
         rounds = Counter((i["team"], i["map"]) for i in self.rounds.values())

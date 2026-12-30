@@ -16,12 +16,30 @@ const LOOKS = {
   night: { sun: [0.50, 0.58, -0.52], light: 0xd6e4ff, power: 3.7, zenith: 0x14306e, horizon: 0x7fa0d8, lit: 0xc3d4f4, dim: 0x41589c, fill: 0x9db8ee, fillPower: 1.4,
     floor: 0x929cad, wall: 0xb4bfd2, cap: 0xe2e9f6, roof: 0x4d6796, rock: 0x646c84, grass: 0x4f7a68, accent: 0x63e0ff, strip: 2.0, exposure: 1.10 },
 };
-const MAP_LOOK = { ascent: "golden", bind: "dusk", haven: "morning", icebox: "noon", split: "night", lotus: "morning", pearl: "noon", fracture: "dusk", breeze: "noon", sunset: "golden", abyss: "night", corrode: "dusk" };
+/* Each map is dressed after the real place it is set in. Everything is our own design.
+   roofs: tiled, stone, flat or metal. ground: slabs, or soft for sand and snow.
+   crates: colours of the boxes. plant: what grows round the edge. */
+const PLACES = {
+  ascent: { look: "golden", roofs: "tiled", roof: 0xb8735a, wall: 0xecd2a8, cap: 0xf6ead4, floor: 0xbdae98, crates: [0xb08a62, 0x96704f, 0x8a9a92], plant: "cypress", chimneys: true }, // Venice
+  bind: { look: "golden", roofs: "flat", roof: 0xc79a70, wall: 0xe8bd86, cap: 0xf7dfb8, floor: 0xd8b98a, grass: 0xd9b47c, rock: 0xa9805a, crates: [0xa87a55, 0x6f9a98, 0xbf9c66], plant: "palm", ground: "soft", domes: 0x5aa39f }, // Rabat
+  haven: { look: "morning", roofs: "tiled", roof: 0x93594a, wall: 0xe4dcc6, cap: 0xb0705e, floor: 0xa3a693, grass: 0x5d8f48, crates: [0x8f6a4c, 0xad865c, 0xa0685a], plant: "pine" }, // Thimphu
+  split: { look: "noon", exposure: 0.74, light: 0xffeedd, roofs: "flat", roof: 0x66707f, wall: 0xbfc3c8, cap: 0xe6e8ea, floor: 0x80858c, grass: 0x6a9468, crates: [0xc07a6c, 0x6a92bb, 0xcdb06a], plant: "blossom", machines: true }, // Tokyo
+  icebox: { look: "noon", exposure: 0.66, roofs: "metal", roof: 0x7f97ab, wall: 0xb9c8d4, cap: 0xe6eef5, floor: 0xc3d2e0, grass: 0xd6e2ec, rock: 0x7e93a8, crates: [0xc4704f, 0x5a8fb5, 0xd0aa5c, 0x6fa08a], metal: true, plant: "none", ground: "soft", machines: true }, // Arctic island
+  lotus: { look: "golden", roofs: "stone", roof: 0xb79f78, wall: 0xc9ad84, cap: 0xe3cfa8, floor: 0xa8a083, grass: 0x4f8a3e, rock: 0x7a6f5a, crates: [0x9b7a4e, 0xb89a68, 0x7c8a5a], plant: "palm" }, // Western Ghats
+  pearl: { look: "morning", roofs: "tiled", roof: 0xb87a66, wall: 0xdfe9ec, cap: 0x4f9fc4, floor: 0xb3b3a8, grass: 0x3f9a8a, zenith: 0x1f7f9c, horizon: 0xb4ecec, dim: 0x4a94aa, crates: [0x3f86a8, 0xc9a05e, 0x8a5c40], plant: "bush", chimneys: true }, // Lisbon, under a dome
+  fracture: { look: "dusk", roofs: "metal", roof: 0xb48a70, wall: 0xe0b48c, cap: 0xf6dcbc, floor: 0xc79a74, grass: 0xc98f5e, rock: 0xa0603e, crates: [0xd98a3a, 0x4f8f96, 0x9a4f36], metal: true, plant: "cactus", ground: "soft", machines: true }, // New Mexico
+  breeze: { look: "noon", exposure: 0.72, light: 0xffeccb, roofs: "stone", roof: 0xb7a37a, wall: 0xd9c496, cap: 0xf2e6c4, floor: 0xcfae72, grass: 0xd9bb80, rock: 0xb3a27e, crates: [0xa8743f, 0xc99a5c, 0x3f8f9a], plant: "palm", ground: "soft" }, // Atlantic island
+  sunset: { look: "dusk", roofs: "flat", roof: 0xd9a58c, wall: 0xf2c9a6, cap: 0xffeeda, floor: 0xb8a79c, grass: 0x8d9a4c, crates: [0xc67c6e, 0x72a8a2, 0xd6b272], plant: "palm", machines: true }, // Los Angeles
+  abyss: { look: "night", light: 0xffeede, fill: 0xb9c6da, fillPower: 1.15, exposure: 1.0, dim: 0x4c6184, zenith: 0x1d3d66, roofs: "stone", roof: 0x7d7f82, wall: 0xa3a19c, cap: 0xdbd9d2, floor: 0x918f8b, grass: 0x59756c, rock: 0x565d6d, crates: [0x8a5f42, 0x5c7488, 0xb58a4a], plant: "pine" }, // Norway
+  corrode: { look: "morning", roofs: "tiled", roof: 0x74808c, wall: 0xdcd6c6, cap: 0xf4f1e6, floor: 0xb9b8ad, grass: 0x86a06a, crates: [0x9a6d45, 0xbfae8c, 0x6d8792], plant: "cypress", chimneys: true }, // Norman coast
+};
+const WORN = new Map();
 function lookOf(map = "") {
-  const names = Object.keys(LOOKS);
-  let n = 0;
-  for (const c of map) n = (n * 31 + c.charCodeAt(0)) >>> 0;
-  return LOOKS[MAP_LOOK[map] || names[n % names.length]];
+  if (!WORN.has(map)) {
+    const p = PLACES[map] || { look: "morning" };
+    WORN.set(map, { roofs: "tiled", crates: [0xb98352, 0x9a6b43], plant: "bush", ground: "slabs", ...LOOKS[p.look], ...p });
+  }
+  return WORN.get(map);
 }
 
 const NOISE = `
@@ -95,6 +113,21 @@ function createSky(renderer) {
       vec2 g = uv * vec2(12., 8.); float row = floor(g.y); vec2 id = vec2(mod(floor(g.x), 12.), mod(row, 8.)), f = fract(g);
       float round_ = sqrt(max(0., 1. - pow(abs(f.x * 2. - 1.), 2.4))), own = hash(id + 4.), worn = fbm(uv * 32., 32.);
       return vec3(round_ * .7 + (1. - f.y) * .35 + worn * .06, (.55 + own * .3) * (.55 + round_ * .5) * (.72 + .38 * (1. - f.y)) + worn * .12, .62 + worn * .3);`, 5),
+    // 2 by 2 metres of planks in a frame, for crates
+    planks: surface(512, `
+      vec2 g = vec2(uv.x * 7., uv.y), f = fract(g); float id = floor(g.x), own = hash(vec2(id, 2.)), grain = fbm(vec2(uv.x * 64., uv.y * 4.) + own, 64.);
+      vec2 e = min(uv, 1. - uv); float frame = step(min(e.x, e.y), .10), gap = smoothstep(.0, .07, min(f.x, 1. - f.x)), rim = smoothstep(.0, .012, abs(min(e.x, e.y) - .10));
+      float cross_ = step(abs(uv.x - uv.y), .075), top = max(frame, cross_);
+      float h = mix(gap * .5 + grain * .1, .95 + grain * .08, top) * mix(.75, 1., rim);
+      return vec3(h, mix((.52 + own * .22 + grain * .2) * mix(.45, 1., gap), .80 + grain * .22, top) * mix(.6, 1., rim), .82);`, 5),
+    // 2 by 2 metres of ribbed metal, for containers and metal roofs
+    ribs: surface(512, `
+      float x = fract(uv.x * 8.), rib = smoothstep(.12, .24, x) * smoothstep(.88, .76, x), dirt = fbm(vec2(uv.x * 32., uv.y * 5.), 32.), seam = smoothstep(.0, .012, min(uv.y, 1. - uv.y));
+      return vec3(rib * .8 * seam + dirt * .04, (.66 + rib * .2 - dirt * .18) * mix(.6, 1., seam), .42 + dirt * .4);`, 7),
+    // 8 by 8 metres of wind-blown sand or snow
+    soft: surface(512, `
+      float a = fbm(uv * 6., 6.), wave = sin((uv.y * 24. + a * 5.) * 6.2832) * .5 + .5, grain = fbm(uv * 96., 96.);
+      return vec3(a * .5 + wave * .16 + grain * .12, .74 + a * .16 + wave * .07 + grain * .08, .93);`, 5),
     // 16 by 16 metres of broken rock
     rock: surface(1024, `
       float a = cells(uv * 6. + fbm(uv * 6., 6.) * .6, 6.), b = cells(uv * 18. + 3., 18.), c = fbm(uv * 48., 48.), layers = fbm(vec2(uv.x * 3., uv.y * 24.), 24.);
