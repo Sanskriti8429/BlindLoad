@@ -80,6 +80,10 @@ def test_server(tmp_path):
     try:
         assert b"BlindLoad" in urllib.request.urlopen(url + "/").read()
         assert json.load(urllib.request.urlopen(url + "/api/utility?map=haven&team=A"))["rounds"] == 10
+        first = urllib.request.urlopen(url + "/style.css")  # a file that didn't change isn't sent twice
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(urllib.request.Request(url + "/style.css", headers={"If-None-Match": first.headers["ETag"]}))
+        assert e.value.code == 304
         for path, host, code in (("/../data/processed/kills.csv", None, 404), ("/", "evil.example", 403)):
             with pytest.raises(urllib.error.HTTPError) as e:
                 urllib.request.urlopen(urllib.request.Request(url + path, headers={"Host": host} if host else {}))

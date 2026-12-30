@@ -41,13 +41,14 @@ async function load(n) {
   number = n;
   history.replaceState(null, "", "?" + new URLSearchParams({ game: game.id, round: n }));
   endCut();
+  Sound.hush();
   closeSight();
   t = 0;
   playing = false;
   const who = Object.fromEntries(round.players.map(p => [p.id, p]));
   round.who = who;
   round.kills = round.kills.filter(k => who[k.killer] && who[k.victim]);
-  world?.actors(round.players.map(p => ({ id: p.id, name: p.name, agent: title(p.agent), role: p.role, color: COLOR[side(p)] })));
+  world?.actors(round.players.map(p => ({ id: p.id, name: p.name, agent: title(p.agent), role: p.role, gun: p.gun, color: COLOR[side(p)] })));
   $("rounds").replaceChildren(...info.rounds.map(r => {
     const b = document.createElement("button");
     b.type = "button";
@@ -91,7 +92,17 @@ function draw() {
   [...$("feed").children].forEach((b, i) => b.classList.toggle("done", round.kills[i].t <= t));
 }
 
-const between = (a, b) => stageEvents(world, round, a, b, cut ? 2.6 : 1);
+const between = (a, b) => { stageEvents(world, round, a, b, cut ? 2.6 : 1); noises(a, b); };
+function noises(a, b) { // the sounds of what happened between two moments
+  const passed = at => at > a && at <= b, pan = (x, y, z) => (world ? world.across(x, y, z) : 0) * 0.7;
+  if (cut && passed(cut.kill.t - 0.55)) Sound.play("whoosh");
+  for (const k of round.kills) {
+    const mine = cut?.kill === k, volume = cut ? mine ? 1 : 0.4 : 0.55, there = { pan: pan(k.x2, k.y2, k.z2), volume, slow: !!cut };
+    if (passed(k.t)) { Sound.play("shot", { gun: k.gun, pan: pan(k.x, k.y, k.z), volume, slow: !!cut }); Sound.play("hit", there, cut ? 0.16 : 0.05); }
+    if (mine && passed(k.t + 0.62)) Sound.play("fall", there);
+  }
+  if (!cut) for (const e of round.events) if (passed(e.t) && ["plant", "defuse", "explode"].includes(e.kind)) Sound.play(e.kind);
+}
 function tick(now) {
   const dt = Math.max(0, Math.min(0.25, (now - last) / 1000)); // the first frame can carry an earlier time
   last = now;
@@ -117,6 +128,7 @@ function run() { if (!moving) { moving = true; last = performance.now(); request
 function replay(kill, resume) { // the instant replay of one kill
   const a = round.who[kill.killer], v = round.who[kill.victim];
   closeSight();
+  if (cut) Sound.hush();
   playing = false;
   cut = { kill, t: Math.max(0, kill.t + REPLAY.from), resume };
   $("banner").hidden = false;
@@ -170,9 +182,10 @@ async function start() {
   }
   startMap(draw, () => {});
   world?.onFloor(sight);
+  Sound.addButton();
   $("change").onclick = () => { endCut(); pick(); };
-  $("run").onclick = () => { if (cut) { playing = !cut.resume; endCut(); } closeSight(); if (t >= round.length) t = 0; playing = !playing; draw(); run(); };
-  $("seek").oninput = () => { endCut(); t = Number($("seek").value); draw(); };
+  $("run").onclick = () => { if (!round) return; if (cut) { playing = !cut.resume; endCut(); Sound.hush(); } closeSight(); if (t >= round.length) t = 0; playing = !playing; draw(); run(); };
+  $("seek").oninput = () => { endCut(); Sound.hush(); t = Number($("seek").value); draw(); };
   $("speed").onclick = () => { speed = { 1: 2, 2: 4, 4: 1 }[speed]; $("speed").textContent = speed + "x"; };
   $("instant").onclick = () => { instant = !instant; $("instant").setAttribute("aria-pressed", instant); $("instant").textContent = `Instant replays ${instant ? "on" : "off"}`; };
   $("sight").querySelector("button").onclick = closeSight;
@@ -180,7 +193,8 @@ async function start() {
   document.addEventListener("keydown", e => {
     if (!round || !$("menu").hidden || document.querySelector("dialog[open]") || e.target.closest("input, select, button")) return;
     if (e.key === " ") { e.preventDefault(); $("run").click(); }
-    if (e.key === "Escape") { endCut(); closeSight(); world?.home(); draw(); }
+    if (e.key.toLowerCase() === "m" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) Sound.toggle();
+    if (e.key === "Escape") { endCut(); Sound.hush(); closeSight(); world?.home(); draw(); }
   });
   const wanted = games.find(g => g.id === given.get("game"));
   if (wanted) open(wanted, Number(given.get("round")) || undefined); else pick();

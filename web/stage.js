@@ -3,6 +3,7 @@
    round can be played, slowed down and dragged back and forth. */
 const COLOR = { attacker: 0xff7446, defender: 0x35d6a4 };
 const side = p => p.side.startsWith("att") ? "attacker" : "defender";
+const HOLDABLE = new Set("classic shorty frenzy ghost sheriff bandit stinger spectre bucky judge bulldog guardian phantom vandal marshal outlaw operator ares odin".split(" "));
 const mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 
 function onPath(path, time) {
@@ -28,7 +29,8 @@ function stageAt(round, time) {
   return round.players.map(p => {
     const dead = p.died !== null && time >= p.died ? time - p.died : undefined, now = Math.min(time, p.died ?? time);
     const [x, y, z] = smoothPath(p, now), [x0, y0] = smoothPath(p, Math.max(0, now - 0.12)), [x1, y1] = smoothPath(p, now + 0.12);
-    const speed = Math.min(6, Math.hypot(x1 - x0, y1 - y0) / 24), out = { id: p.id, x, y, z, dead, down: dead !== undefined, speed: dead === undefined ? speed : 0, way: speed > 0.4 ? angle(x1 - x0, y1 - y0) : null, aim: 0 };
+    const speed = Math.min(6, Math.hypot(x1 - x0, y1 - y0) / 24), out = { id: p.id, x, y, z, dead, down: dead !== undefined, speed: dead === undefined ? speed : 0, way: speed > 0.4 ? angle(x1 - x0, y1 - y0) : null, aim: 0, gun: p.gun };
+    for (const k of round.kills) if (k.killer === p.id && k.gun && k.t < time + 0.9 && HOLDABLE.has(k.gun)) out.gun = k.gun; // what they fired is what they hold, from just before the shot
     let shot = null;
     for (const k of round.kills) if (k.killer === p.id && time > k.t - 0.9 && time < k.t + 0.8 && (!shot || Math.abs(k.t - time) < Math.abs(shot.t - time))) shot = k;
     // at the shot itself, both stand exactly where the data says

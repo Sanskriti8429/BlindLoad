@@ -112,13 +112,15 @@ From that:
 | Openings and low walls | Parts of a wall that many shots passed, even when each recorded position is moved up to a metre |
 | Open drops | Wide places without floor that many shots crossed, such as those on Abyss |
 
-**Check.** On nine maps we drew a straight line for real gun kills from 60 matches (600 to 870 per map). A clear line was found for 57 to 68% with the recorded positions, and for 82 to 90% when the positions may be up to about a metre off. The feed reports positions with a delay, and kills through walls, smoke or doors count against it. The maps were built from the whole dataset, which includes these matches, so this checks that the shape makes sense. It is not a test on unseen data.
+**Straight edges.** Measured edges are a little wavy, and real walls are straight. `core/straighten.py` follows every edge and fits straight lines to it. No wall moves more than about 60 cm from where it was measured, and about 1% of the squares change. Small raised blocks that are nearly rectangles become rectangles, stairs get even steps, and floors that differ by only a few centimetres become level. The check below was made after this step.
+
+**Check.** On nine maps we drew a straight line for real gun kills from 60 matches (600 to 870 per map). A clear line was found for 57 to 68% with the recorded positions, and for 81 to 90% when the positions may be up to about a metre off. The feed reports positions with a delay, and kills through walls, smoke or doors count against it. The maps were built from the whole dataset, which includes these matches, so this checks that the shape makes sense. It is not a test on unseen data.
 
 **What is our choice.** The data shows that there is an opening, not its exact size, so every opening has a 1 m sill and a top at about 2 m. Steps are 18 cm high. Walls are drawn at a height that keeps the view clear. Each map is dressed after the real place it is set in, such as Venice for Ascent and Thimphu for Haven. The buildings' roofs, chimneys, domes and machines, the plants, colors, time of day, rock and sky are our own decoration. They stand only where nobody can walk, and they never block a sight line in the blind spot check. The colors and texture of floors, walls and boxes are our own too.
 
 **What can be wrong.** Ropes, doors that open and close, and thin objects aren't shown. Changes to a map between patches are mixed together. Edges are smoother where few people walked, mostly around the starting areas. Maps with fewer matches (Abyss, Breeze, Corrode, Fracture) are less exact than Haven or Lotus. A map without enough data uses a simple shape without boxes or stairs.
 
-**Figures.** One original outfit for each role (Duelist, Initiator, Controller, Sentinel), with a suit color for each player. They are not the game's agents. From far away they are drawn at three times life size so they can be seen.
+**Figures.** Every agent always wears the same outfit, so viewers can tell players apart. The outfits are our own inventions and don't copy the game's characters. Players hold the kind of weapon the data says they had: the largest one they carried, or the one they fired in a kill. From far away they are drawn at three times life size so they can be seen.
 
 **Picture.** Light is calculated in high dynamic range and fitted to a normal screen. Surfaces, clouds and figures are computed by the app, and no picture files are used. On "Graphics: auto", the app lowers sharpness and soft shade when a computer can't keep up.
 

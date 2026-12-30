@@ -89,7 +89,7 @@ async function start() {
   round.kills = round.kills.filter(k => here.has(k.killer) && here.has(k.victim));
   const open = round.kills.filter(k => world.clearLine(k.x, k.y, k.x2, k.y2)); // the best ones to show
   shown = open.length ? open : round.kills;
-  world.actors(round.players.map(p => ({ id: p.id, name: p.name, agent: title(p.agent), role: p.role, color: COLOR[side(p)] })));
+  world.actors(round.players.map(p => ({ id: p.id, name: p.name, agent: title(p.agent), role: p.role, gun: p.gun, color: COLOR[side(p)] })));
   blindAt = (atlas[game.map] || []).find(p => p.kind === "site") || (round.kills[0] && { x: round.kills[0].x2, y: round.kills[0].y2 });
   world.direct(camera);
   const watcher = new IntersectionObserver(list => { for (const e of list) if (e.isIntersecting) enter(e.target.dataset.scene); }, { rootMargin: "-48% 0px -48% 0px" });

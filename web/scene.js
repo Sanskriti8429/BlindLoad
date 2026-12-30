@@ -1,7 +1,7 @@
 "use strict";
 /* The 3D world: a map from the match data, floating above the clouds, and
    everything that happens on it. sky.js makes the light, arena.js the map and
-   figures.js the people.
+   figures.js the people, and finish.js the last touches on the picture.
    Units: 1 = 1 metre. Game x points up the screen, game y to the right. */
 
 function createWorld(stage) {
@@ -29,49 +29,34 @@ function createWorld(stage) {
   scene.background = sky.picture;
   const fill = new T.HemisphereLight(0xffffff, 0x888888, 1), sun = new T.DirectionalLight(0xffffff, 3), flash = new T.PointLight(0xffc27a, 0, 16, 1.8);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(4096, 4096);
+  sun.shadow.mapSize.set(2048, 2048);
   scene.add(fill, sun, sun.target, flash);
 
-  const composer = new T.EffectComposer(renderer, new T.WebGLRenderTarget(4, 4, { type: T.HalfFloatType, samples: 4 }));
-  composer.addPass(new T.RenderPass(scene, camera));
-  const corners = new T.GTAOPass(scene, camera, 4, 4); // soft shade where things meet
-  corners.updateGtaoMaterial({ radius: 2.2, distanceExponent: 1.4, thickness: 1.5, scale: 1.2, samples: 12 });
-  corners.blendIntensity = 0.85;
-  corners._overrideVisibility = () => scene.traverse(o => { // light, lines and glass cast no soft shade
-    if (o.visible && (o.isLine || o.isPoints || o.material?.transparent)) { o.visible = false; corners._visibilityCache.push(o); }
-  });
-  corners._restoreVisibility = () => { corners._visibilityCache.forEach(o => { o.visible = true; }); corners._visibilityCache.length = 0; };
-  composer.addPass(corners);
-  const bloom = new T.UnrealBloomPass(new T.Vector2(4, 4), 0.34, 0.6, 1.0);
-  composer.addPass(bloom);
-  composer.addPass(new T.OutputPass());
-  const grade = new T.ShaderPass({ // final grade: richer colour, darker edges, a little film grain, and the cut to a replay
-    uniforms: { tDiffuse: { value: null }, cut: { value: 0 }, film: { value: 0 }, seed: { value: 0 } },
-    vertexShader: "varying vec2 v; void main(){ v = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }",
-    fragmentShader: `uniform sampler2D tDiffuse; uniform float cut, film, seed; varying vec2 v;
-      void main(){ vec2 d = v - .5; float split = (.0007 + film * .0010 + cut * .02) * dot(d, d) * 4.;
-        vec3 c = vec3(texture2D(tDiffuse, v - d * split).r, texture2D(tDiffuse, v).g, texture2D(tDiffuse, v + d * split).b);
-        float l = dot(c, vec3(.2126, .7152, .0722)); c = mix(vec3(l), c, 1.20); c = mix(c, c * c * (3. - 2. * c), .22 + film * .14);
-        c *= 1. - (.34 + film * .22) * smoothstep(.30, .86, length(d));
-        c += (fract(sin(dot(v + seed, vec2(12.9898, 78.233))) * 43758.5453) - .5) * .014;
-        c = mix(c, vec3(1., .97, .92), cut * .85); gl_FragColor = vec4(c, 1.); }` });
-  composer.addPass(grade);
+  const finish = createFinish(renderer);
 
   // ---- quality: best where the computer can keep up, lighter where it can't
-  const LEVELS = [{ sharp: 2, ao: true, shadow: 4096, sky: 0.5 }, { sharp: 1.5, ao: true, shadow: 2048, sky: 0.4 }, { sharp: 1.15, ao: false, shadow: 2048, sky: 0.33 }, { sharp: 0.85, ao: false, shadow: 1024, sky: 0.22 }];
-  let choice = store.get("graphics") || "auto", grade_ = choice === "best" ? 0 : choice === "fast" ? 3 : Math.min(3, store.get("graphics-level") || 0), wide = 1, tall = 1;
+  // sharp: dots per screen point. most: millions of dots at the very most
+  const LEVELS = [{ sharp: 2, most: 4.2, ao: true, shadow: 4096, sky: 0.45, steps: 26, smooth: 4 }, { sharp: 1.5, most: 2.6, ao: true, shadow: 4096, sky: 0.38, steps: 22, smooth: 4 }, { sharp: 1.2, most: 1.8, ao: true, shadow: 2048, sky: 0.33, steps: 20, smooth: 4 },
+    { sharp: 1, most: 1.4, ao: false, shadow: 2048, sky: 0.28, steps: 18, smooth: 2 }, { sharp: 0.8, most: 0.9, ao: false, shadow: 1024, sky: 0.22, steps: 16, smooth: 2 }], FAST = 4;
+  const kept = store.get("graphics-found") || {}, today = Math.floor(Date.now() / 864e5); // what this computer could keep up with, tried again every week
+  let choice = store.get("graphics") || "auto", grade_ = choice === "best" ? 0 : choice === "fast" ? FAST : today - kept.day < 7 ? Math.min(FAST, kept.level) : 1, wide = 1, tall = 1, dpr = 1;
   function setQuality(n) {
-    const q = LEVELS[grade_ = n], dpr = Math.min(devicePixelRatio || 1, q.sharp);
-    corners.enabled = q.ao;
-    if (sun.shadow.mapSize.x !== q.shadow) { sun.shadow.mapSize.set(q.shadow, q.shadow); sun.shadow.map?.dispose(); sun.shadow.map = null; }
+    const q = LEVELS[grade_ = n];
+    dpr = Math.min(devicePixelRatio || 1, q.sharp, Math.sqrt(q.most * 1e6 / (wide * tall)));
+    shadowSize();
     renderer.setPixelRatio(dpr); renderer.setSize(wide, tall, false);
-    composer.setPixelRatio(dpr); composer.setSize(wide, tall);
-    sky.resize(wide * dpr * q.sky, tall * dpr * q.sky);
+    finish.size(Math.max(1, Math.floor(wide * dpr)), Math.max(1, Math.floor(tall * dpr)), q.smooth, q.ao);
+    sky.steps(q.steps); sky.resize(wide * dpr * q.sky, tall * dpr * q.sky); skyAge = 99;
     renderer.shadowMap.needsUpdate = true;
     wake();
   }
+  function shadowSize() { // a replay moves its shadows on every frame, so there they are smaller
+    const size = Math.min(LEVELS[grade_].shadow, filming ? 2048 : 4096);
+    if (sun.shadow.mapSize.x !== size) { sun.shadow.mapSize.set(size, size); sun.shadow.map?.dispose(); sun.shadow.map = null; renderer.shadowMap.needsUpdate = true; }
+  }
 
   // ---- the map, built once per map
+  let skyAge = 99, filming = null, before = null, turn = 0;
   let arena = null, look = LOOKS.golden, floorCells = null, box = { cx: 0, cz: 0, w: 60, d: 60, size: 70 }, labelled = [], level = 1.9, dim = 0, wantDim = 0;
   const heightAt = (X, Z, near) => arena ? arena.heightAt(X, Z, near) : 0, openAt = (X, Z) => !!arena && arena.openAt(X, Z);
   function wearSky(name) {
@@ -92,20 +77,30 @@ function createWorld(stage) {
     sun.shadow.bias = -0.0004; sun.shadow.normalBias = reach > 40 ? 0.06 : 0.025;
     renderer.shadowMap.needsUpdate = true;
   }
-  function buildGround(shape) { // shape: what /api/shape gives, or null for just the sky
+  async function buildGround(shape) { // shape: what /api/shape gives, or null for just the sky
     if (shape === floorCells) return;
     floorCells = shape;
+    const mine = ++turn, plan = shape && await layOut(shape, lookOf(shape.map));
+    if (mine !== turn) return; // another map was asked for in the meantime
     if (arena) { scene.remove(arena.group); arena.dispose(); }
     arena = null;
     if (!shape) { wake(); return; }
     wearSky(shape.map);
-    arena = buildArena(shape, look, kit);
+    arena = buildArena(plan, look, kit);
     box = arena.box;
     scene.add(arena.group);
     arena.setWalls(level = 1.7);
     sky.shadowOf(box.cx, box.cz, box.size * 0.62);
     lightOn(box.cx, box.middle, box.cz, box.size * 0.74);
     placeDust();
+    const group = arena.group; // the graphics card prepares first, so the camera flight doesn't stutter
+    group.visible = false;
+    renderer.setRenderTarget(finish.main);
+    const ready = renderer.compileAsync(scene, camera).catch(() => {});
+    renderer.setRenderTarget(null);
+    await Promise.race([ready, new Promise(go => setTimeout(go, 4000))]);
+    group.visible = true;
+    if (mine !== turn) return;
     fly("home", calm ? 0 : 2300, true);
     queueMicrotask(wake);
   }
@@ -133,6 +128,8 @@ function createWorld(stage) {
 
   // ---- people
   const FIGURE = 3; // drawn three times life size from far away, or nobody would see them
+  const underShape = new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), underLook = new T.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    vertexShader: "varying vec2 v; void main() { v = uv * 2. - 1.; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }", fragmentShader: "varying vec2 v; void main() { float d = 1. - min(1., length(v)); gl_FragColor = vec4(0., 0., .02, d * d * (3. - 2. * d) * .62); }" });
   let size = FIGURE, cast = new Map(), standing = [], stageGroup = new T.Group(), rate = 0;
   scene.add(stageGroup);
   function actors(list) {
@@ -144,16 +141,18 @@ function createWorld(stage) {
     sparks = [];
     beacon = null;
     cast = new Map(list.map(p => {
-      const f = FigureKit.create(p.role, p.color, FigureKit.suitOf(p.name)), tag = document.createElement("div");
+      const f = FigureKit.create(p, p.color), tag = document.createElement("div");
       const ring = new T.Mesh(new T.RingGeometry(0.40, 0.50, 48).rotateX(-Math.PI / 2), glow({ color: new T.Color(p.color).multiplyScalar(2.2), side: T.DoubleSide }));
       ring.userData.ring = true;
+      const under = new T.Mesh(underShape, underLook);
+      FigureKit.casts(f, false);
       tag.className = "name";
       tag.style.setProperty("--team", "#" + new T.Color(p.color).getHexString());
       tag.textContent = p.name;
       if (p.agent) tag.append(Object.assign(document.createElement("small"), { textContent: p.agent }));
       labels.append(tag);
-      stageGroup.add(f.root, ring);
-      return [p.id, { f, ring, tag, color: new T.Color(p.color), at: new T.Vector3(), way: null, s: {} }];
+      stageGroup.add(f.root, ring, under);
+      return [p.id, { f, ring, under, tag, color: new T.Color(p.color), at: new T.Vector3(), way: null, s: {} }];
     }));
   }
   /* list: [{ id, x, y, way: angle or null, speed, aim, shot, cast, dead, hit }], times in seconds since, hit = the angle the shot travelled
@@ -167,11 +166,11 @@ function createWorld(stage) {
       if (p.way !== null) a.turn = p.way;
       a.at.copy(to);
       if (jump) a.way = a.turn ?? 0;
+      if (p.gun) FigureKit.hold(a.f, p.gun);
       a.s = { speed: p.speed, aim: p.aim, shot: p.shot, cast: p.cast, dead: p.dead, push: p.hit === undefined ? 0 : p.hit - a.way - Math.PI };
       a.tag.classList.toggle("down", p.dead !== undefined);
       a.ring.visible = p.dead === undefined;
     }
-    renderer.shadowMap.needsUpdate = true;
     wake();
   }
   function animate(dt) {
@@ -184,10 +183,14 @@ function createWorld(stage) {
       a.f.root.rotation.y = a.way;
       a.f.root.scale.setScalar(size * a.f.scale);
       a.ring.position.copy(a.at); a.ring.position.y += 0.10; a.ring.scale.setScalar(size * 1.15);
+      const far = camera.position.distanceTo(a.at), close = filming ? far < 26 : size < 1.9;
+      FigureKit.detail(a.f, close);
+      if (a.f.mesh.castShadow !== !!filming) { FigureKit.casts(a.f, !!filming); a.under.visible = !filming; }
+      if (!filming) { a.under.position.set(a.at.x - sky.sun.x * size * 0.55, a.at.y + 0.07, a.at.z - sky.sun.z * size * 0.55); a.under.rotation.y = Math.atan2(-sky.sun.z, sky.sun.x); a.under.scale.set(size * 2.3, 1, size * 1.15); }
       FigureKit.pose(a.f, dt * rate, { ...a.s, real: dt });
     }
     for (const f of standing) { f.root.scale.setScalar(FIGURE); FigureKit.pose(f, dt, { aim: f.watching ? 1 : 0 }); }
-    if (cast.size || standing.length) renderer.shadowMap.needsUpdate = true;
+    if (filming) renderer.shadowMap.needsUpdate = true;
   }
 
   // ---- short-lived light: shots, hits, abilities and drifting dust
@@ -310,7 +313,6 @@ function createWorld(stage) {
   }
 
   // ---- the replay camera: over the shooter's shoulder, along the shot, then round the victim
-  let filming = null, before = null;
   const smooth = t => { t = Math.max(0, Math.min(1, t)); return t * t * t * (t * (t * 6 - 15) + 10); };
   function roomy(from, dir, want) { // the longest step that stays off the walls
     let ok = 0;
@@ -320,7 +322,7 @@ function createWorld(stage) {
   function film(kill, u) { // u: seconds before (-) or after (+) the shot
     const a = place(kill.x, kill.y, 0, kill.z), b = place(kill.x2, kill.y2, 0, kill.z2), dir = new T.Vector3(b.x - a.x, 0, b.z - a.z), far = Math.max(dir.length(), 0.5);
     dir.normalize();
-    if (!filming) { before = now(); filming = { at: new T.Vector3(), to: new T.Vector3() }; grade.uniforms.cut.value = calm ? 0 : 1; flight = null; corners.updateGtaoMaterial({ radius: 0.7 }); lightOn((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2, Math.max(16, far * 0.62 + 9)); document.body.classList.add("filming"); }
+    if (!filming) { before = now(); filming = { at: new T.Vector3(), to: new T.Vector3() }; finish.uniforms.cut.value = calm ? 0 : 1; flight = null; finish.reach(0.7); shadowSize(); lightOn((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2, Math.max(16, far * 0.62 + 9)); document.body.classList.add("filming"); }
     const right = new T.Vector3(-dir.z, 0, dir.x), clear = sees(a.x, a.z, b.x, b.z, a.y, b.y);
     const back = roomy(a, dir.clone().negate(), 3.3), aside = roomy(a, right, 0.85), eye0 = a.clone().addScaledVector(dir, -Math.max(back, 0.9)).addScaledVector(right, aside);
     eye0.y += 2.0 + (back < 2 ? (2 - back) * 0.9 : 0) + 0.10 * Math.max(0, -u);
@@ -344,9 +346,9 @@ function createWorld(stage) {
     filming = null;
     document.body.classList.remove("filming");
     camera.fov = FOV; camera.near = 1; camera.far = 900; frameView();
-    corners.updateGtaoMaterial({ radius: 2.2 });
+    finish.reach(2.2); shadowSize();
     if (before) setCamera(before);
-    grade.uniforms.cut.value = calm ? 0 : 0.7;
+    finish.uniforms.cut.value = calm ? 0 : 0.7;
     lightOn(box.cx, box.middle, box.cz, box.size * 0.74);
     wake();
   }
@@ -395,11 +397,12 @@ function createWorld(stage) {
     shade.add(carpet);
     reveal = carpet.material.uniforms;
     ghosts = spots.map(c => { // somebody could be standing here
-      const f = FigureKit.create("Duelist", 0xff3a24, 0);
+      const f = FigureKit.create({ role: "Duelist", gun: "vandal" }, 0xff3a24);
       f.mesh.material.dispose();
       f.mesh.material = new T.MeshBasicMaterial({ color: new T.Color(1.5, 0.16, 0.10), transparent: true, opacity: 0.0, depthWrite: true });
       f.mesh.material.userData = { gone: { value: 0 } };
-      f.mesh.castShadow = false;
+      f.gun.material = f.mesh.material;
+      FigureKit.casts(f, false);
       f.root.position.set(c[3], c[5], c[4]);
       f.root.rotation.y = Math.atan2(c[4] - Z, X - c[3]);
       f.far = c[2];
@@ -472,7 +475,7 @@ function createWorld(stage) {
     pool("crosses", cross, new T.MeshBasicMaterial({ fog: false }), n);
     marks.points.forEach((p, i) => {
       if (p.kind !== "stand") return;
-      const f = FigureKit.create(p.role, 0x4fc8ff, FigureKit.suitOf(p.name || String(i)));
+      const f = FigureKit.create({ ...p, name: p.name || String(i), gun: p.gun || "vandal" }, 0x4fc8ff);
       f.root.position.copy(marks.at[i]);
       f.root.rotation.y = Math.PI / 2 * 3 + (i % 3 - 1) * 0.35;
       group.add(f.root);
@@ -636,25 +639,30 @@ function createWorld(stage) {
   }
 
   // ---- drawing: full speed while something happens, gently otherwise
-  let awake = 0, running = false, lastFrame = 0, slow = 0, quick = 0, skipped = false, showreel = null;
-  const ambient = () => !calm && grade_ < 2 && !document.hidden;
+  let awake = 0, running = false, lastFrame = 0, gaps = [], rest = 0, skipped = 0, showreel = null;
+  const ambient = () => !calm && grade_ < 3 && !document.hidden;
   function wake() { awake = performance.now() + 700; if (!running) { running = true; lastFrame = 0; requestAnimationFrame(loop); } }
   document.addEventListener("visibilitychange", () => { lastFrame = 0; if (!document.hidden) wake(); });
-  const spot = new T.Vector3();
+  const spot = new T.Vector3(), eyeWas = new T.Matrix4(), lensWas = new T.Matrix4();
   function pinTo(tag, at, lift, shift = "-50%,-50%") { // moves a label to its place on screen
     spot.copy(at); spot.y += lift; spot.project(camera);
-    tag.style.transform = `translate(${shift}) translate(${((spot.x + 1) / 2 * wide).toFixed(1)}px,${((1 - spot.y) / 2 * tall).toFixed(1)}px)`;
+    const to = `translate(${shift}) translate(${((spot.x + 1) / 2 * wide).toFixed(1)}px,${((1 - spot.y) / 2 * tall).toFixed(1)}px)`;
+    if (tag.at !== to) tag.style.transform = tag.at = to;
   }
   function loop(t) {
     const resting = t > awake && !flight && !filming && clock === null && !showreel;
     if (resting && !ambient()) { running = false; return; }
     requestAnimationFrame(loop);
-    if (resting && (skipped = !skipped)) return; // half speed is plenty for drifting clouds
+    if (resting && (skipped = (skipped + 1) % 3)) return; // a slower pace is plenty for drifting clouds
     const gap = lastFrame ? t - lastFrame : 16, dt = Math.min(0.05, Math.max(0, gap / 1000));
     lastFrame = t;
-    if (choice === "auto" && !resting && gap < 10000 && !document.hidden) { // too slow for a while: make the picture lighter
-      if (gap > 27) slow += Math.min(5, gap / 27); else slow = Math.max(0, slow - 0.6);
-      if (slow > 40 && grade_ < 3) { slow = 0; setQuality(grade_ + 1); store.set("graphics-level", grade_); }
+    if (choice === "auto" && !resting && gap < 1000 && !document.hidden && arena?.group.visible && grade_ < FAST) { // too slow: make the picture lighter
+      if (rest > 0) rest--; else gaps.push(gap);
+      if (gaps.length >= 20) {
+        const usual = gaps.sort((a, b) => a - b)[10];
+        gaps = [];
+        if (usual > 23) { setQuality(Math.min(FAST, grade_ + (usual > 45 ? 2 : 1))); store.set("graphics-found", { level: grade_, day: today }); rest = 12; }
+      }
     }
     if (filming) {
       camera.fov = 46; camera.near = 0.45; camera.far = 420; frameView();
@@ -682,13 +690,14 @@ function createWorld(stage) {
     for (const f of ghosts) { f.root.scale.setScalar(size); FigureKit.pose(f, dt, { aim: 1 }); f.mesh.material.opacity += ((reveal.grow.value > f.far ? 0.62 + 0.2 * Math.sin(t / 260) : 0) - f.mesh.material.opacity) * (1 - Math.exp(-dt * 7)); }
     if (dust) dust.material.uniforms.time.value = t / 1000;
     FigureKit.clock.value = t / 1000;
-    grade.uniforms.cut.value *= Math.exp(-dt * 9);
-    grade.uniforms.film.value = filming ? 1 : 0;
-    grade.uniforms.seed.value = t % 7;
-    points.material.uniforms.tall.value = tall * renderer.getPixelRatio() / 2;
-    sky.draw(camera, calm ? 40 : t / 1000);
-    composer.render();
-    if (arena && stage.classList.contains("arriving")) requestAnimationFrame(() => stage.classList.remove("arriving"));
+    finish.uniforms.cut.value *= Math.exp(-dt * 9);
+    finish.uniforms.film.value = filming ? 1 : 0;
+    finish.uniforms.seed.value = t % 7;
+    points.material.uniforms.tall.value = tall * dpr / 2;
+    // the clouds drift slowly: they are only drawn on every frame while the camera moves
+    if (++skyAge > 5 || !eyeWas.equals(camera.matrixWorld) || !lensWas.equals(camera.projectionMatrix)) { skyAge = 0; eyeWas.copy(camera.matrixWorld); lensWas.copy(camera.projectionMatrix); sky.draw(camera, calm ? 40 : t / 1000); }
+    finish.draw(scene, camera);
+    if (arena?.group.visible && stage.classList.contains("arriving")) requestAnimationFrame(() => stage.classList.remove("arriving"));
     for (const s of labelled) pinTo(s.tag, s.at, s.high || s.column.scale.y * 0.62);
     if (!filming) for (const a of cast.values()) pinTo(a.tag, a.at, 2.15 * size, "-50%,-100%");
     for (const s of signs) pinTo(s.tag, s.at, 2.8);
@@ -715,10 +724,11 @@ function createWorld(stage) {
   if (!arena) requestAnimationFrame(() => setTimeout(() => { if (!arena) { setCamera({ target: new T.Vector3(0, 0, 0), radius: 60, polar: 1.50, angle: 0.62 }); stage.classList.remove("arriving"); wake(); } }));
 
   return {
-    canvas, show, update, places, actors, moveActors, spark, spike, film, endFilm, blind, clearBlind, onFloor, clearLine: (x, y, x2, y2) => arena?.sees(y / 100, -x / 100, y2 / 100, -x2 / 100) || false,
+    canvas, show, update, places, actors, moveActors, spark, spike, film, endFilm, blind, clearBlind, onFloor, across: (x, y, z) => { const p = place(x, y, 1, z).project(camera); return p.z > 1 ? 0 : Math.max(-1, Math.min(1, p.x)); }, // where on the screen something is, from left to right
+    clearLine: (x, y, x2, y2) => arena?.sees(y / 100, -x / 100, y2 / 100, -x2 / 100) || false,
     ground: buildGround, place, setCamera, box: () => box,
     direct: fn => { showreel = fn; if (fn) flight = null; wake(); }, // hands the camera to a page's own animation
-    quality: q => { if (q) { choice = q; store.set("graphics", q); if (q === "auto") store.set("graphics-level", 0); setQuality(q === "fast" ? 3 : 0); } return choice; },
+    quality: q => { if (q) { choice = q; store.set("graphics", q); if (q === "auto") store.set("graphics-found", {}); setQuality(q === "fast" ? FAST : q === "best" ? 0 : 1); } return choice; },
     top: () => fly("top"), home: () => fly("home"),
     rotate: () => { spin += Math.PI / 2; fly("home"); },
     focus: i => i < 0 ? fly("home") : fly(labelled[i].at),

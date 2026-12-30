@@ -24,11 +24,11 @@ const PLACES = {
   bind: { look: "golden", roofs: "flat", roof: 0xc79a70, wall: 0xe8bd86, cap: 0xf7dfb8, floor: 0xd8b98a, grass: 0xd9b47c, rock: 0xa9805a, crates: [0xa87a55, 0x6f9a98, 0xbf9c66], plant: "palm", ground: "soft", domes: 0x5aa39f }, // Rabat
   haven: { look: "morning", roofs: "tiled", roof: 0x93594a, wall: 0xe4dcc6, cap: 0xb0705e, floor: 0xa3a693, grass: 0x5d8f48, crates: [0x8f6a4c, 0xad865c, 0xa0685a], plant: "pine" }, // Thimphu
   split: { look: "noon", exposure: 0.74, light: 0xffeedd, roofs: "flat", roof: 0x66707f, wall: 0xbfc3c8, cap: 0xe6e8ea, floor: 0x80858c, grass: 0x6a9468, crates: [0xc07a6c, 0x6a92bb, 0xcdb06a], plant: "blossom", machines: true }, // Tokyo
-  icebox: { look: "noon", exposure: 0.66, roofs: "metal", roof: 0x7f97ab, wall: 0xb9c8d4, cap: 0xe6eef5, floor: 0xc3d2e0, grass: 0xd6e2ec, rock: 0x7e93a8, crates: [0xc4704f, 0x5a8fb5, 0xd0aa5c, 0x6fa08a], metal: true, plant: "none", ground: "soft", machines: true }, // Arctic island
+  icebox: { look: "noon", exposure: 0.54, roofs: "metal", roof: 0x7f97ab, wall: 0xb9c8d4, cap: 0xe6eef5, floor: 0xc3d2e0, grass: 0xd6e2ec, rock: 0x7e93a8, crates: [0xc4704f, 0x5a8fb5, 0xd0aa5c, 0x6fa08a], metal: true, plant: "none", ground: "soft", machines: true }, // Arctic island
   lotus: { look: "golden", roofs: "stone", roof: 0xb79f78, wall: 0xc9ad84, cap: 0xe3cfa8, floor: 0xa8a083, grass: 0x4f8a3e, rock: 0x7a6f5a, crates: [0x9b7a4e, 0xb89a68, 0x7c8a5a], plant: "palm" }, // Western Ghats
   pearl: { look: "morning", roofs: "tiled", roof: 0xb87a66, wall: 0xdfe9ec, cap: 0x4f9fc4, floor: 0xb3b3a8, grass: 0x3f9a8a, zenith: 0x1f7f9c, horizon: 0xb4ecec, dim: 0x4a94aa, crates: [0x3f86a8, 0xc9a05e, 0x8a5c40], plant: "bush", chimneys: true }, // Lisbon, under a dome
   fracture: { look: "dusk", roofs: "metal", roof: 0xb48a70, wall: 0xe0b48c, cap: 0xf6dcbc, floor: 0xc79a74, grass: 0xc98f5e, rock: 0xa0603e, crates: [0xd98a3a, 0x4f8f96, 0x9a4f36], metal: true, plant: "cactus", ground: "soft", machines: true }, // New Mexico
-  breeze: { look: "noon", exposure: 0.72, light: 0xffeccb, roofs: "stone", roof: 0xb7a37a, wall: 0xd9c496, cap: 0xf2e6c4, floor: 0xcfae72, grass: 0xd9bb80, rock: 0xb3a27e, crates: [0xa8743f, 0xc99a5c, 0x3f8f9a], plant: "palm", ground: "soft" }, // Atlantic island
+  breeze: { look: "noon", exposure: 0.64, light: 0xffeccb, roofs: "stone", roof: 0xb7a37a, wall: 0xd9c496, cap: 0xf2e6c4, floor: 0xcfae72, grass: 0xd9bb80, rock: 0xb3a27e, crates: [0xa8743f, 0xc99a5c, 0x3f8f9a], plant: "palm", ground: "soft" }, // Atlantic island
   sunset: { look: "dusk", roofs: "flat", roof: 0xd9a58c, wall: 0xf2c9a6, cap: 0xffeeda, floor: 0xb8a79c, grass: 0x8d9a4c, crates: [0xc67c6e, 0x72a8a2, 0xd6b272], plant: "palm", machines: true }, // Los Angeles
   abyss: { look: "night", light: 0xffeede, fill: 0xb9c6da, fillPower: 1.15, exposure: 1.0, dim: 0x4c6184, zenith: 0x1d3d66, roofs: "stone", roof: 0x7d7f82, wall: 0xa3a19c, cap: 0xdbd9d2, floor: 0x918f8b, grass: 0x59756c, rock: 0x565d6d, crates: [0x8a5f42, 0x5c7488, 0xb58a4a], plant: "pine" }, // Norway
   corrode: { look: "morning", roofs: "tiled", roof: 0x74808c, wall: 0xdcd6c6, cap: 0xf4f1e6, floor: 0xb9b8ad, grass: 0x86a06a, crates: [0x9a6d45, 0xbfae8c, 0x6d8792], plant: "cypress", chimneys: true }, // Norman coast
@@ -89,9 +89,9 @@ function createSky(renderer) {
     heights.dispose();
     return { map, normalMap, roughnessMap };
   }
-  const surfaces = {
+  const drawings = {
     // 8 by 8 metres of worn stone slabs, laid like brickwork
-    paving: surface(1024, `
+    paving: () => surface(1024, `
       vec2 g = uv * vec2(4., 8.); float row = floor(g.y); g.x += mod(row, 2.) * .5 + hash(vec2(mod(row, 8.), 3.)) * .22;
       vec2 id = vec2(mod(floor(g.x), 4.), mod(row, 8.)), f = fract(g); float own = hash(id + 5.), half_ = step(.62, hash(id + 9.));
       if (half_ > .5) { f.x = fract(f.x * 2.); id.x += .5 * step(.5, fract(g.x)); own = hash(id * 3. + 7.); }
@@ -102,37 +102,39 @@ function createSky(renderer) {
       float tone = mix(.34, .74 + (own - .5) * .30, slab) * (.80 + wear * .42) - pits * .10 - crack * .25;
       return vec3(h, tone, mix(.95, .55 + .3 * wear + own * .12, slab));`, 9),
     // 8 metres wide and 4 high: plaster with panel joints and rain marks
-    plaster: surface(1024, `
+    plaster: () => surface(1024, `
       vec2 g = vec2(uv.x * 4., uv.y * 2.), f = fract(g); vec2 e = min(f, 1. - f) * vec2(2., 2.); float grainy = fbm(uv * vec2(64., 32.), 64.), broad = fbm(uv * vec2(8., 4.) + 4., 8.);
       float joint = smoothstep(.0, .022, min(e.x, e.y)), own = hash(mod(floor(g), vec2(4., 2.)) + 2.);
       float rain = fbm(vec2(uv.x * 48., uv.y * 3.), 48.) * smoothstep(.2, 1., fract(uv.y * 2.));
       float chip = smoothstep(.63, .70, broad + grainy * .16) * joint;
       return vec3(joint * .8 + grainy * .10 - chip * .22, (.66 + own * .12 + broad * .16 + grainy * .10) * mix(.55, 1., joint) - rain * .16 - chip * .14, .78 + grainy * .2 - chip * .1);`, 7),
     // 4 by 4 metres of curved roof tiles
-    tiles: surface(512, `
+    tiles: () => surface(512, `
       vec2 g = uv * vec2(12., 8.); float row = floor(g.y); vec2 id = vec2(mod(floor(g.x), 12.), mod(row, 8.)), f = fract(g);
       float round_ = sqrt(max(0., 1. - pow(abs(f.x * 2. - 1.), 2.4))), own = hash(id + 4.), worn = fbm(uv * 32., 32.);
       return vec3(round_ * .7 + (1. - f.y) * .35 + worn * .06, (.55 + own * .3) * (.55 + round_ * .5) * (.72 + .38 * (1. - f.y)) + worn * .12, .62 + worn * .3);`, 5),
     // 2 by 2 metres of planks in a frame, for crates
-    planks: surface(512, `
+    planks: () => surface(512, `
       vec2 g = vec2(uv.x * 7., uv.y), f = fract(g); float id = floor(g.x), own = hash(vec2(id, 2.)), grain = fbm(vec2(uv.x * 64., uv.y * 4.) + own, 64.);
       vec2 e = min(uv, 1. - uv); float frame = step(min(e.x, e.y), .10), gap = smoothstep(.0, .07, min(f.x, 1. - f.x)), rim = smoothstep(.0, .012, abs(min(e.x, e.y) - .10));
       float cross_ = step(abs(uv.x - uv.y), .075), top = max(frame, cross_);
       float h = mix(gap * .5 + grain * .1, .95 + grain * .08, top) * mix(.75, 1., rim);
       return vec3(h, mix((.52 + own * .22 + grain * .2) * mix(.45, 1., gap), .80 + grain * .22, top) * mix(.6, 1., rim), .82);`, 5),
     // 2 by 2 metres of ribbed metal, for containers and metal roofs
-    ribs: surface(512, `
+    ribs: () => surface(512, `
       float x = fract(uv.x * 8.), rib = smoothstep(.12, .24, x) * smoothstep(.88, .76, x), dirt = fbm(vec2(uv.x * 32., uv.y * 5.), 32.), seam = smoothstep(.0, .012, min(uv.y, 1. - uv.y));
       return vec3(rib * .8 * seam + dirt * .04, (.66 + rib * .2 - dirt * .18) * mix(.6, 1., seam), .42 + dirt * .4);`, 7),
     // 8 by 8 metres of wind-blown sand or snow
-    soft: surface(512, `
+    soft: () => surface(512, `
       float a = fbm(uv * 6., 6.), wave = sin((uv.y * 24. + a * 5.) * 6.2832) * .5 + .5, grain = fbm(uv * 96., 96.);
       return vec3(a * .5 + wave * .16 + grain * .12, .74 + a * .16 + wave * .07 + grain * .08, .93);`, 5),
     // 16 by 16 metres of broken rock
-    rock: surface(1024, `
+    rock: () => surface(1024, `
       float a = cells(uv * 6. + fbm(uv * 6., 6.) * .6, 6.), b = cells(uv * 18. + 3., 18.), c = fbm(uv * 48., 48.), layers = fbm(vec2(uv.x * 3., uv.y * 24.), 24.);
       float h = a * .55 + b * .22 + c * .22 + layers * .3; return vec3(h, .30 + h * .52, .9);`, 11),
   };
+  const surfaces = {}; // each is drawn the first time a map uses it
+  for (const name of Object.keys(drawings)) { let made; Object.defineProperty(surfaces, name, { get: () => made || (made = drawings[name]()) }); }
 
   // ---- the sky itself
   const SKY = `
@@ -148,7 +150,7 @@ function createSky(renderer) {
     sun: { value: new T.Vector3(0, 1, 0) }, light: { value: new T.Color() }, zenith: { value: new T.Color() }, horizon: { value: new T.Color() }, lit: { value: new T.Color() }, dim: { value: new T.Color() },
     noise: { value: noise }, time: { value: 0 }, eye: { value: new T.Vector3() }, unproject: { value: new T.Matrix4() }, turn: { value: new T.Matrix4() }, middle: { value: new T.Vector4(0, 0, 60, 0) }, level: { value: -26 }, steps: { value: 1 },
   };
-  const backdrop = new T.ShaderMaterial({ uniforms, depthTest: false, depthWrite: false, toneMapped: false, vertexShader: COVER, fragmentShader: `
+  const backdrop = new T.ShaderMaterial({ uniforms, defines: { STEPS: 26 }, depthTest: false, depthWrite: false, toneMapped: false, vertexShader: COVER, fragmentShader: `
     varying vec2 v; uniform vec3 eye; uniform mat4 unproject, turn; uniform vec4 middle; uniform float level;
     ${SKY}
     float tops(vec2 p) { // height of the cloud sea, 0 to 1
@@ -162,7 +164,7 @@ function createSky(renderer) {
       vec3 sky = skyAt(d); float depth = 58., t0 = (level - eye.y) / d.y;
       if (d.y > -.004 || t0 < 0.) { gl_FragColor = vec4(mix(horizon * 1.02, sky, smoothstep(-.004, .05, d.y)), 1.); return; }
       vec3 haze = mix(skyAt(normalize(vec3(d.x, .015, d.z))), horizon, .35);
-      float seen = 1., t = t0, span = min(depth / -d.y, 520.); vec3 c = vec3(0.); const int N = 26;
+      float seen = 1., t = t0, span = min(depth / -d.y, 520.); vec3 c = vec3(0.); const int N = STEPS;
       float dt = span / float(N); t += dt * speck(gl_FragCoord.xy);
       float ahead = max(dot(d, sun), 0.);
       for (int i = 0; i < N; i++) {
@@ -201,6 +203,7 @@ function createSky(renderer) {
     },
     shadowOf(x, z, size) { uniforms.middle.value.set(x, z, size, 0); },
     level(y) { uniforms.level.value = y; },
+    steps(n) { if (backdrop.defines.STEPS !== n) { backdrop.defines.STEPS = n; backdrop.needsUpdate = true; } },
     resize(w, h) { picture.setSize(Math.max(4, Math.round(w)), Math.max(4, Math.round(h))); },
     draw(camera, time) {
       uniforms.time.value = time;

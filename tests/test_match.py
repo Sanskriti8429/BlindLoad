@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from app.match import Matches, Ways, join_marks  # noqa: E402
+from app.match import Matches, Ways, best, join_marks  # noqa: E402
 from app.players import Players  # noqa: E402
 from app.utility import Track  # noqa: E402
 from test_operator_profile import store  # noqa: E402
@@ -80,3 +80,9 @@ def test_dead_players_stop(tmp_path):
     m.store.tracks[("1", "1", "g", "3", "p2")] = Track("0,900,0;50,9000,9000")  # a position from after their death
     p2 = next(p for p in m.round("1|1|g", 3)["players"] if p["id"] == "p2")
     assert p2["died"] == 30 and p2["path"][-1] == [30, 0, 0, 0]
+
+
+def test_main_weapon_is_the_largest_one():
+    assert best(["phantom", "shorty"]) == "phantom"
+    assert best(["classic", "operator", "shorty"]) == "operator"
+    assert best(["classic"]) == "classic" and best(["melee"]) == "" and best([]) == ""

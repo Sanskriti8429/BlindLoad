@@ -10,6 +10,9 @@ from pathlib import Path
 
 import numpy as np
 
+from core.straighten import straighten
+
+NEAT = 3  # raise this when core/straighten.py changes, so kept maps are made again
 NONE = -32000
 FLOOR, BOX, WALL, LOW, OPENING, STAIRS = 1, 2, 3, 4, 5, 6
 
@@ -30,7 +33,25 @@ class Shapes:
             return None
         try:
             with np.load(path) as d:
-                return d["corner"], int(d["cell"]), d["kind"], d["h0"], d["h1"], json.loads(str(d["facts"]))
+                corner, cell, facts = d["corner"], int(d["cell"]), json.loads(str(d["facts"]))
+                stamp = [NEAT, path.stat().st_mtime_ns]
+                kept = self.folder / "neat" / f"{name}.npz"  # straightened once, then kept
+                if kept.exists():
+                    try:
+                        with np.load(kept) as k:
+                            if k["stamp"].tolist() == stamp:
+                                return corner, cell, k["kind"], k["h0"], k["h1"], facts
+                    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
+                        pass  # made again below
+                kind, h0, h1 = straighten(d["kind"], d["h0"], d["h1"])
+            try:
+                kept.parent.mkdir(exist_ok=True)
+                part = kept.with_suffix(".part.npz")
+                np.savez_compressed(part, kind=kind, h0=h0, h1=h1, stamp=np.array(stamp))
+                part.replace(kept)
+            except OSError:
+                pass  # a folder that can't be written to only costs a little time
+            return corner, cell, kind, h0, h1, facts
         except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile) as e:  # for example, stopped halfway through building
             print(f"CHECK: the map file for {name} can't be read ({e}). Run core/build_maps.py again.")
             return None

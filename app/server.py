@@ -36,6 +36,7 @@ PAGES = {"/": ("index.html", "text/html"), "/home.js": ("home.js", "text/javascr
          "/operator": ("operator.html", "text/html"), "/operator.js": ("operator.js", "text/javascript"),
          "/radar": ("radar.html", "text/html"), "/radar.js": ("radar.js", "text/javascript"),
          "/scene.js": ("scene.js", "text/javascript"), "/sky.js": ("sky.js", "text/javascript"), "/arena.js": ("arena.js", "text/javascript"),
+         "/lay.js": ("lay.js", "text/javascript"), "/finish.js": ("finish.js", "text/javascript"), "/sound.js": ("sound.js", "text/javascript"),
          "/figures.js": ("figures.js", "text/javascript"), "/stage.js": ("stage.js", "text/javascript"), "/vendor/three.js": ("vendor/three.js", "text/javascript")}
 PAGES |= {f"/vendor/{name}.woff2": (f"vendor/{name}.woff2", "font/woff2") for name in (
     "saira-latin-400-normal", "saira-latin-600-normal",
@@ -50,6 +51,9 @@ def make_handler(store, problem=""):
     briefs = {}  # the data never changes while the app runs, so each brief is worked out once
 
     class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"  # keeps one connection open, so a page doesn't reconnect for every file
+        timeout = 60
+
         def do_GET(self):
             url = urlsplit(self.path)
             host = self.headers.get("Host", "").rsplit(":", 1)[0]
@@ -57,7 +61,12 @@ def make_handler(store, problem=""):
                 return self.reply(403, b"Local use only", "text/plain")
             if url.path in PAGES:
                 name, kind = PAGES[url.path]
-                return self.reply(200, (PROJECT / "web" / name).read_bytes(), kind)
+                path = PROJECT / "web" / name
+                info = path.stat()
+                mark = f'"{info.st_mtime_ns:x}-{info.st_size:x}"'  # changes when the file does
+                if self.headers.get("If-None-Match") == mark:
+                    return self.reply(304, b"", kind, mark)
+                return self.reply(200, path.read_bytes(), kind, mark)
             if url.path in ("/api/options", "/api/utility", "/api/operator", "/api/radar", "/api/radar/games", "/api/radar/expect",
                             "/api/brief", "/api/advice", "/api/lineup", "/api/player", "/api/replay", "/api/ground", "/api/shape",
                             "/api/matches", "/api/match", "/api/round"):
@@ -97,11 +106,13 @@ def make_handler(store, problem=""):
         def send(self, code, data):
             self.reply(code, json.dumps(data).encode(), "application/json")
 
-        def reply(self, code, body, kind):
+        def reply(self, code, body, kind, mark=None):
             self.send_response(code)
             self.send_header("Content-Type", kind if kind.startswith("font") else f"{kind}; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            if mark:  # the browser keeps the file, and asks each time whether it changed
+                self.send_header("ETag", mark)
+            self.send_header("Cache-Control", "no-cache" if mark else "no-store")
             self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()

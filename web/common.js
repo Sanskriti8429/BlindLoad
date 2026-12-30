@@ -258,7 +258,7 @@ function simpleShape(cells, map) { // one floor with walls round it, from the sq
 async function setGround(cells, map) {
   const next = map && cells.length ? await shapeOf(map).catch(() => null) || simpleShape(cells, map) : null;
   mapShape = next;
-  world?.ground(next);
+  await world?.ground(next);
   let note = $("simple-map");
   if (!note && world) { note = document.createElement("p"); note.id = "simple-map"; document.querySelector(".stage").append(note); }
   if (note) {
@@ -417,6 +417,7 @@ const GUIDES = {
   "/match": ["Watch a real match", ["Pick a match, then a round, and press Play. Orange figures attack and green ones defend.",
     "At every kill the picture stops and shows it again up close, in slow motion. You can turn that off.",
     "Click any kill in the list to jump straight to its replay.",
+    "Press Sound at the top to hear the shots and the spike. The M key does the same.",
     "Click anywhere on the floor to see its blind spots: blue is what you can see from there, red is where an enemy could hide."]],
   "/replay": ["Learn from your own match", ["Add a screen recording of your game. It never leaves this computer.",
     "Watch it, at double speed if you like. Press D when you die and K when you get a kill.",
@@ -452,7 +453,7 @@ function showAbout() {
   box.replaceChildren();
   make(box, "h2", "", "About BlindLoad");
   make(box, "p", "", "BlindLoad turns professional VALORANT and Game Changers matches into habits a coach can plan for. It is made for match preparation, not for betting.");
-  make(box, "p", "", "Match data is provided by GRID through the Cloud9 x JetBrains Sky's The Limit hackathon. Maps are drawn only from player positions in that data, so walls and heights are approximate.");
+  make(box, "p", "", "Match data is provided by GRID through the Cloud9 x JetBrains Sky's The Limit hackathon. Maps are worked out from player positions and shots in that data, so walls and heights are approximate. All artwork and sounds are our own.");
   make(box, "p", "note", "BlindLoad isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games and all associated properties are trademarks or registered trademarks of Riot Games, Inc.");
   closer(box, "Close");
   box.showModal();

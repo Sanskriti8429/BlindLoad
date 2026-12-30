@@ -17,6 +17,15 @@ RUN = 5.4  # metres per second
 GUNS = set("classic shorty frenzy ghost sheriff bandit stinger spectre bucky judge bulldog guardian phantom vandal marshal outlaw operator ares odin".split())
 
 
+# From the smallest to the largest: a player with several weapons mostly holds the largest
+SIZE = "classic shorty frenzy ghost bandit sheriff stinger spectre bucky judge bulldog marshal outlaw guardian ares odin phantom vandal operator".split()
+
+
+def best(guns):
+    """The main weapon out of everything a player carries."""
+    return max((g for g in guns if g in SIZE), key=SIZE.index, default="")
+
+
 class Matches:
     def __init__(self, store, players):
         self.store, self.names = store, players.names
@@ -100,7 +109,7 @@ class Matches:
                 marks = join_marks(feed, known[pid], died.get(pid, 1e9) + 0.05)
                 if marks:
                     people.append({"id": pid, "name": player, "agent": agent, "role": role(agent), "team": info["team"], "side": info["side"],
-                                   "gun": guns[-1] if guns else "", "died": died.get(pid), "known": len({round(m[0]) for m in marks}),
+                                   "gun": best(guns), "died": died.get(pid), "known": len({round(m[0]) for m in marks}),
                                    "path": self.walk(name, marks)})
         paths = {p["id"]: p["path"] for p in people}
 

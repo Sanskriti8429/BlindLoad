@@ -51,7 +51,7 @@ function team() { // everyone at once, each where they usually play
     b.onclick = () => openPlayer(p.id);
   }
   const placed = data.players.filter(p => p.spots[0]);
-  show(placed.map(p => ({ ...p.spots[0], label: p.name })), placed.map(p => ({ kind: "stand", role: p.role, name: p.name, x: p.spots[0].x, y: p.spots[0].y, ay: 1, seconds: 0 })), -1);
+  show(placed.map(p => ({ ...p.spots[0], label: p.name })), placed.map(p => ({ kind: "stand", role: p.role, agent: p.agent, name: p.name, x: p.spots[0].x, y: p.spots[0].y, ay: 1, seconds: 0 })), -1);
   $("legend").textContent = "Each figure stands at that player's most used spot";
 }
 
