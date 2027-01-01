@@ -85,8 +85,19 @@ The 40% line is our own choice. Prices were checked for patch 13.11. The advice 
 - **Tested on** four recordings of one Ascent match (about 3 minutes, 1080p). All 11 kills in the feed were found, and both deaths of the watched player. One of them happened before its clip began, so its place was left open. To test kills, we put another player's name on the card: the 2 kills and 1 death of that player were found. At low-quality 720p the death was found, but not its place. Other maps are not tested yet.
 - No pictures from the game are stored in BlindLoad. The player can remove a wrong moment, add a missing one, or mark everything by hand, for example in recordings made while playing.
 - Deaths within 8 metres of each other on the same side count as one habit.
-- "Pros won" counts professional kills and deaths within 6 metres of the same place, on the same map and side. At least 8 are needed.
+- A place where the player died twice or more is shown as a repeat. We no longer call single places "risky": even the places with the worst pro record (under 45% won) were won 47.5% of the time in other matches, so the place alone says little.
 - It is for learning after a match. It does not run during a game.
+
+## The coach
+
+The coach explains deaths with two models trained on the user's computer from the loaded matches. With our 80 matches that is 25,764 gun deaths in 3,836 rounds. Both are logistic regressions written in NumPy. We also tried a small neural network: it was not better (AUC 0.753 against 0.751 for trades, 0.830 against 0.831 for rounds), so we kept the model that can be explained.
+
+- **Round chance:** how likely a team is to win, from who is alive, the side and the spike. On matches it had not seen, an early version that also used the time reached AUC 0.83.
+- **Trade chance:** how likely a teammate kills the killer within 5 seconds, from the distance to the two nearest teammates, who is alive, enemies within 20 m, the side and the spike. On unseen matches: AUC 0.74. In five equal groups it predicted 5, 17, 28, 38 and 52%, and 5, 16, 29, 39 and 51% happened.
+- **What we learned from pros:** a teammate nearby does not make the duel itself easier (pros won 47 to 49% of fights with one within 15 m). It makes an answer likely: 44% within 5 m, 4% beyond 30 m. Teams won 57% of rounds after an answered death and 23% after an unanswered one. Fighting again within 3 seconds of a kill from the same spot was won 35% of the time.
+- **Habits:** six things are counted in the player's deaths and in pro deaths: alone (over 20 m from the nearest teammate), not answered, staying after a kill, dying alone while ahead, dying first, and being surrounded. A habit needs at least 5 deaths where it can be told and a result that a pro would reach by chance less than 1 time in 10. Below 3 in 100 it is called clear. Run on 1,631 pro matches with 10 or more deaths, it names a habit in 35% and a clear one in 14%, so a single match can still mislead.
+- **Scouting opponents:** we split every team's matches in two halves and compared them. Only dying alone came back (correlation 0.45 between halves); the others were between 0.02 and 0.22. So "How they die" in the game plan uses only that one, over all maps, and only when it differs clearly from the league.
+- **Limits:** other players' positions at a death are estimates between known points (half of them within 3 seconds). The numbers show what goes together, not proof of what causes what. Pros play as fixed teams, so ranked players will usually look a bit worse. The coach can't see aim, crosshair placement or voice chat.
 
 ## Buy Radar
 

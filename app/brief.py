@@ -63,7 +63,7 @@ def money_point(examples, team, rivals=None):
                                                  and (rivals is None or e["row"]["team_id"] in rivals)])}
 
 
-def brief(store, examples, f):
+def brief(store, examples, f, coach=None):
     team, map_name = f.get("team"), f.get("map")
     if team not in store.team_names or map_name not in store.ground:
         return None
@@ -74,6 +74,8 @@ def brief(store, examples, f):
         spot_point(store, team, map_name, "attacker", smokes) or spot_point(store, team, map_name, "attacker", flashes),
         operator_point(store, team, map_name),
         money_point(examples, team, {i["team"] for i in store.rounds.values() if i["league"] == league(store, team)})]
+    if coach:
+        points.insert(3, coach.team_habit(team, map_name, league(store, team)))
     points = [p for p in points if p]
     return {"us": store.is_us(team), "points": points, "rounds": len(mine), "matches": len({k[0] for k in mine}),
             "won": sum(store.rounds[k]["won"] for k in mine), "floor": store.ground[map_name],

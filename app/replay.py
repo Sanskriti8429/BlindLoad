@@ -20,10 +20,20 @@ def clean(raw):
             if m["kind"] in ("kill", "death") and m["side"] in ("attacker", "defender"):
                 x, y, t = float(m["x"]), float(m["y"]), float(m["t"])
                 if all(map(math.isfinite, (x, y, t))):
-                    out.append({"kind": m["kind"], "side": m["side"], "x": x, "y": y, "t": t, "why": str(m.get("why", ""))[:20]})
+                    out.append({"kind": m["kind"], "side": m["side"], "x": x, "y": y, "t": t, "why": str(m.get("why", ""))[:20]} | seen(m))
     except (ValueError, TypeError, KeyError):
         return None
     return out
+
+
+def seen(m):
+    """What the page read from the recording around this moment, if it could: who was alive, and how far away."""
+    if m.get("us") is None or m.get("them") is None:
+        return {}
+    near = lambda name: sorted(float(d) for d in (m.get(name) or [])[:5] if 0 <= float(d) < 500)
+    after = None if m.get("after") is None else float(m["after"])
+    return {"us": min(5, max(1, int(m["us"]))), "them": min(5, max(0, int(m["them"]))), "post": bool(m.get("post")), "mates": near("mates"), "foes": near("foes"),
+            "traded": None if m.get("traded") is None else bool(m["traded"]), "after": after, "moved": float(m.get("moved") or 0) if after is not None else 99, "sure": True}
 
 
 def pros_here(players, map_name, side, x, y):
@@ -41,7 +51,7 @@ def pros_here(players, map_name, side, x, y):
     return {"won": won, "of": won + lost, "best": best if best and best["kills"] >= 3 and best["kills"] > best["deaths"] else None}
 
 
-def review(players, f):
+def review(players, f, coach=None):
     moments, map_name = clean(f.get("moments")), f.get("map")
     if moments is None or map_name not in players.store.ground:
         return None
@@ -65,7 +75,7 @@ def review(players, f):
     why = Counter(m["why"] for m in deaths if m["why"]).most_common(1)
     # places where pros usually lose too, and where the player already wins
     risky = [m for m in deaths if m["pros"]["of"] >= ENOUGH and m["pros"]["won"] / m["pros"]["of"] <= 0.42]
-    return {"moments": moments, "kills": len(moments) - len(deaths), "deaths": len(deaths),
+    return {"coach": coach.review(moments) if coach else None, "moments": moments, "kills": len(moments) - len(deaths), "deaths": len(deaths),
             "sides": {s: {"kills": sum(m["side"] == s and m["kind"] == "kill" for m in moments),
                           "deaths": sum(m["side"] == s and m["kind"] == "death" for m in moments)} for s in ("attacker", "defender")},
             "repeats": repeats[:3], "why": {"what": why[0][0], "n": why[0][1], "of": sum(bool(m["why"]) for m in deaths),

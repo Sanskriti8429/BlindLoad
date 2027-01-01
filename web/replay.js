@@ -19,12 +19,12 @@ async function open(list) {
   files = chosen.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   $("add-problem").textContent = "";
   name = files.map(f => `${f.name}|${f.size}`).join("|");
-  const saved = store.get("replay:" + name);
+  const saved = store.get("replay2:" + name);
   $("add").hidden = true;
   if (saved && options.thumbs[saved.map]) { moments = saved.moments; side = saved.side; turns = saved.turns || 0; begin(saved.map); return; }
   moments = [];
   const answer = await readAll();
-  if (answer.ok) for (const { kind, part, t, side, x, y } of answer.moments) moments.push({ kind, part, t, side, x, y, why: "", found: true });
+  if (answer.ok) for (const m of answer.moments) moments.push({ ...m, why: "", found: true });
   if (answer.ok && answer.map) {
     side = moments[0]?.side || side; turns = answer.turns; // the map lies the way the minimap does in the video
     const n = moments.filter(m => m.kind === "death").length, lost = moments.filter(m => m.x === undefined).length;
@@ -75,7 +75,7 @@ async function begin(m) {
   setSide(side);
   refresh();
 }
-const save = () => store.set("replay:" + name, { map, side, moments, turns });
+const save = () => store.set("replay2:" + name, { map, side, moments, turns });
 
 function setSide(s) {
   side = s;
@@ -173,10 +173,45 @@ function draw() {
 }
 
 // ---- 3. what to fix
+// The coach's words for each mistake: what it is, what to do, and what to practise in the next match
+const COACH = {
+  alone: ["You fight too far from your team", "than 20 metres from your nearest teammate", "Before you look round a corner, check the minimap. If nobody is within about 8 metres, wait two seconds or go back.", "Stay within 8 metres of one teammate in every round."],
+  untraded: ["Nobody answers when you die", "without a teammate killing your killer within 5 seconds", "Say where you're about to fight before you do it, and fight where a teammate can see the same enemy.", "Tell your team \"I'm going in\" before every fight."],
+  stayed: ["You stay after a kill", "within 3 seconds of your own kill, from the same spot", "After a kill, move behind cover at once. The next enemy already knows where you are.", "After every kill, move before you shoot again."],
+  ahead: ["You give away leads", "alone while your team had more players alive", "With more players alive, the other team has to come to you. Stay together and let them.", "When you're a player up, stop looking for fights."],
+  first: ["You're often the first to die", "as the first player of the round", "Use an ability before you show yourself, or let a teammate go first and answer for them.", "Let an ability go in before you do."],
+  crowded: ["You fight too many at once", "with more enemies than teammates around you", "When two or more enemies are close, fall back and hold one narrow angle.", "Count the enemies you hear. More than one means fall back."],
+};
+const WELL = { alone: "You stay close to your team", untraded: "Your team answers your deaths", stayed: "You move after a kill", ahead: "You protect a lead", first: "You rarely die first", crowded: "You avoid being surrounded" };
+const points = v => Math.round(Math.abs(v) * 100);
+function advice(e) { // one death, in the order that matters
+  const c = e.coach, w = new Set(c.wrong);
+  if (w.has("stayed")) return `You had a kill ${plural(Math.max(1, Math.round(e.after)), "second")} earlier and fought again from the same spot. Move first.`;
+  if (c.mate !== undefined && w.has("alone")) return `Your nearest teammate was ${c.mate} metres away, so a trade was only ${points(c.trade)}% likely. With someone within 8 metres it's ${points(c.trade_close)}%.`;
+  if (w.has("crowded")) return "There were more enemies than teammates around you. Fall back and make them come one at a time.";
+  if (c.traded) return "A teammate killed your killer right away, so this death cost your team little. That's good team play.";
+  if (c.mate !== undefined && c.traded === false) return `A teammate was ${c.mate} metres away, but nobody answered. Say where you're fighting, so they can look at the same enemy.`;
+  return e.us === 1 ? "You were the last one alive, so there was nobody to help. Use the time you have and fight them one by one." : "Nothing stands out in the numbers. Watch the clip for your aim and crosshair.";
+}
+function coaching(box, add, c) {
+  if (!c || !c.deaths && !c.kills) return;
+  const talk = make(box, "div", "coach"), when = t => at_({ part: Math.floor(t / LONG), t: t % LONG });
+  make(talk, "h3", "", "Your coach");
+  const top = c.habits[0], net = c.won - c.lost;
+  make(talk, "p", "", `${c.kills ? `Your kills were worth ${points(c.won)} points of round chance and your deaths cost ${points(c.lost)}, so you ${net >= 0 ? "helped" : "cost"} your team ${points(net)} points overall. ` : ""}${!c.enough ? `With ${plural(c.deaths, "death")} I can only talk about single fights. After ${c.needed} I start looking for habits, and a full match is best.` : top ? `Work on one thing first: ${COACH[top.name][0].replace(/^You're/, "you're").replace(/^(You|Nobody)/, w => w.toLowerCase())}.` : "No mistake stands out against the pros, so keep doing what you do and work on your aim."}`);
+  for (const h of c.habits) add(COACH[h.name][0], `${h.n} of your ${h.of} deaths came ${h.name === "alone" ? "more " : ""}${COACH[h.name][1]} (${percent(h.n, h.of)}%). For pros it's ${Math.round(h.usual * 100)}%.${h.clear ? "" : " This could still be bad luck, so check it in your next match."}`, COACH[h.name][2], h.times);
+  for (const g of c.good) add(WELL[g.name], `Only ${g.n} of your ${g.of} deaths came ${g.name === "alone" ? "more " : ""}${COACH[g.name][1]}. Pros: ${Math.round(g.usual * 100)}%. Keep it up.`);
+  if (c.habits.length) { const d = make(box, "div", "fix"); make(d, "h3", "", "For your next match"); const ol = make(d, "ol", "goals"); c.habits.forEach(h => make(ol, "li", "", COACH[h.name][3])); }
+  const deaths = report.moments.filter(m => m.coach).sort((a, b) => (b.coach.gain || 0) - (a.coach.gain || 0) || b.coach.cost - a.coach.cost).slice(0, 5);
+  if (deaths.length) make(box, "h2", "", deaths.length > 1 ? "Deaths to look at first" : "This death");
+  for (const m of deaths) add(`${m.us} against ${m.them}, ${m.side === "defender" ? "defending" : "attacking"}${m.post ? ", spike planted" : ""}`, `Your team's chance to win the round fell from ${points(m.coach.before)}% to ${points(m.coach.after)}% (${when(m.t)}).`, advice(m), [m.t], m);
+  if (c.best) add("Your best kill", `It raised your team's chance to win the round by ${points(c.best.swing)} points, in a ${c.best.us} against ${c.best.them}.`, "", [c.best.t]);
+  make(box, "p", "note", `The coach is an AI model trained on this computer with ${c.size.deaths.toLocaleString("en")} pro deaths from ${plural(c.size.matches, "match").replace("matchs", "matches")}. It knows numbers, distances, sides and the spike. It can't see aim or hear your team. Pros play as a fixed team, so ranked numbers are often a bit worse.`);
+}
 async function analyse() {
   if (report) { report = null; refresh(); return; }
   video.pause();
-  const q = moments.filter(placed).map(({ kind, side: s, x, y, t, part, why }) => ({ kind, side: s, x, y, t: (part || 0) * LONG + Math.floor(t), why }));
+  const q = moments.filter(placed).map(({ kind, side: s, x, y, t, part, why, us, them, post, mates, foes, traded, after, moved }) => ({ kind, side: s, x, y, t: (part || 0) * LONG + Math.floor(t), why, us, them, post, mates, foes, traded, after, moved }));
   const res = await fetch("/api/replay?" + new URLSearchParams({ map, moments: JSON.stringify(q) }));
   if (!res.ok) { $("hint").textContent = "That didn't work. Check that the app is still running, then try again."; return; }
   report = await res.json();
@@ -197,10 +232,9 @@ async function analyse() {
     const line = make(d, "p", "", `Learn from ${p.best.name} (${title(p.best.agent)}), who got ${plural(p.best.kills, "kill")} from here and died ${plural(p.best.deaths, "time")}. `), a = make(line, "a", "", "Open their profile");
     a.href = "/players?" + new URLSearchParams({ team: p.best.team_id, map, player: p.best.id, side: p.side });
   };
+  coaching(box, add, report.coach);
   for (const r of report.repeats) {
-    const rate = r.pros.of ? r.pros.won / r.pros.of : 0, known = r.pros.of >= 8;
-    const d = add(`You died here ${r.n} times`, `When ${doing(r.side)}${r.where ? `, ${r.where}` : ""}.` + (known ? ` Pros won ${r.pros.won} of ${plural(r.pros.of, "fight")} from this place (${percent(r.pros.won, r.pros.of)}%).` : " We haven't seen enough pro fights here to compare."),
-      !known ? "Try a different place next time and see if it changes." : rate <= 0.45 ? "Even pros struggle here. Pick another place to stand." : "This place can work. Look at how you got caught, not where you stood.", r.times, r);
+    const d = add(`You died here ${r.n} times`, `When ${doing(r.side)}${r.where ? `, ${r.where}` : ""}. Enemies learn a place quickly.`, "Hold it from somewhere else next time, or leave after your first shot.", r.times, r);
     learn(d, { ...r.pros, side: r.side });
   }
   if (report.why && report.why.n >= 2) add(`Most common: ${report.why.what.toLowerCase()}`, `${report.why.n} of the ${report.why.of} deaths you explained.`, FIX[report.why.what], report.why.times);
@@ -209,18 +243,11 @@ async function analyse() {
     const ra = a.kills / (a.kills + a.deaths), rb = b.kills / (b.kills + b.deaths), weak = ra < rb ? "attacking" : "defending";
     if (Math.abs(ra - rb) >= 0.15) add(`Work on ${weak}`, `Attacking: ${plural(a.kills, "kill")}, ${plural(a.deaths, "death")}. Defending: ${plural(b.kills, "kill")}, ${plural(b.deaths, "death")}.`, "Look at those rounds first. That's where you have the most to gain.");
   }
-  const inRepeat = m => report.repeats.some(r => Math.hypot(r.x - m.x, r.y - m.y) < 800), when = m => at_({ part: Math.floor(m.t / LONG), t: m.t % LONG });
-  const single = report.moments.filter(m => m.kind === "death" && m.pros.of >= 8 && !inRepeat(m)).sort((a, b) => a.pros.won / a.pros.of - b.pros.won / b.pros.of);
-  for (const m of single.slice(0, 3)) {
-    const won = m.pros.won / m.pros.of, d = add(won <= 0.42 ? "A risky place to fight" : won >= 0.55 ? "A good place, but it went wrong" : "An even fight", `You died here ${doing(m.side)}${m.where ? `, ${m.where}` : ""} (${when(m)}). Pros won ${m.pros.won} of ${m.pros.of} fights from this place (${percent(m.pros.won, m.pros.of)}%).`,
-      won <= 0.42 ? "Avoid standing here, or use an ability before you do." : won >= 0.55 ? "Watch the clip: look at how you were caught, not at where you stood." : "It could go either way. Make it uneven: bring a teammate or use an ability first.", [m.t], m);
-    learn(d, { ...m.pros, side: m.side });
-  }
-  if (!box.children.length) add("No clear pattern yet", "We have too few pro fights from the places where you died, and no place comes back.", "Add a full match. Patterns usually need 10 or more deaths.");
+  if (!box.children.length) add("No clear pattern yet", "The coach needs to see who was alive and how far away they were. It reads that from recordings of the replay viewer.", "Add a full match recorded there. Patterns usually need 10 or more deaths.");
   if (report.moments.length < 12) make(box, "p", "note", `From ${plural(report.moments.length, "moment")}. Add a full match for advice you can trust.`);
   explain(box);
   refresh();
-  $("hint").textContent = "Point at a tip to see it on the map. Press Watch to see the clip.";
+  $("hint").textContent = "Press Watch to see the clip. Point at a tip to see the place on the map.";
 }
 
 async function start() {

@@ -101,6 +101,14 @@ function words(p) {
       more: "These rounds are full buys only, when the team could afford everything. The blue lines are kills made from this spot.", link: ["/operator", {}, "See every sniper kill on this map"],
     };
   }
+  if (p.type === "habit") return {
+    tab: us ? "How we die" : "How they die", label: "",
+    head: p.more ? `${they} die alone more than most teams` : `${they} stay closer together than most teams`,
+    line: `The blocks show how many of ${us ? "our" : "their"} deaths happen more than 20 metres from the nearest teammate. A lone death is answered only ${Math.round(p.traded_alone * 100)}% of the time, and a death near a teammate ${Math.round(p.traded_near * 100)}%.`,
+    act: us ? (p.more ? "Move in pairs: whoever goes first needs a teammate within 8 metres to answer." : "Keep it up, but spread out when you hear grenades.")
+      : p.more ? "Look for the player who stands alone and attack with two. It's an easy lead." : "Killing one of them brings the next one at once. Hit them together with abilities, and fall back after a kill.",
+    more: "This one covers all their maps. The marks are their lone deaths on this map.", link: ["/players", {}, "See their players"],
+  };
   const more = p.n / p.of - (p.others.of ? p.others.n / p.others.of : 0);
   return {
     tab: us ? "Our money" : "Their money", label: "",
@@ -166,14 +174,14 @@ function blocks(name, n, of, small) {
   const row = make(box, "div", "ten" + (small ? " small" : ""));
   row.setAttribute("aria-hidden", "true");
   for (let i = 0; i < 10; i++) make(row, "i", i < t ? "on" : "");
-  make(box, small ? "span" : "b", "", inTen(n, of));
+  make(box, small ? "span" : "b", "", (step >= 0 && data.points[step].type === "habit") ? inTen(n, of).replace("rounds", "deaths") : inTen(n, of));
 }
 
 function proof() {
   const p = data.points[step], w = words(p), a = p.answers, box = $("evidence");
   box.replaceChildren();
   make(box, "h2", "", "The proof");
-  make(box, "p", "", `${data.us ? "We" : teamName()} did this in ${p.n} of ${plural(p.of, "round")} (${percent(p.n, p.of)}%).` +
+  make(box, "p", "", `${data.us ? "We" : teamName()} ${p.type === "habit" ? `died alone in ${p.n} of ${plural(p.of, "death")}` : `did this in ${p.n} of ${plural(p.of, "round")}`} (${percent(p.n, p.of)}%).` +
     (p.others.of ? ` Other teams in the same league: ${p.others.n} of ${p.others.of} (${percent(p.others.n, p.others.of)}%).` : ""));
   if (p.of < 20) make(box, "p", "", "That's a small number of rounds, so treat it as a hint.");
   if (a?.rounds) {

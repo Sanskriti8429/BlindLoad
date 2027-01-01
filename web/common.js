@@ -421,7 +421,7 @@ const GUIDES = {
     "Click anywhere on the floor to see its blind spots: blue is what you can see from there, red is where an enemy could hide."]],
   "/replay": ["Learn from your own match", ["Open your match in VALORANT's replay viewer, follow yourself, and record the screen in 1080p. Then add the clips here. They never leave this computer.",
     "The app finds the map, your side, your kills and deaths and where you stood. Press Watch to check one, Remove if it's wrong, or Place if the spot is missing.",
-    "Press See what to fix to compare your fights with what pros did in the same places. For other recordings, mark fights with D and K."]],
+    "Press See what to fix. The coach, an AI model trained on pro matches, explains each death and tells you what to practise. For other recordings, mark fights with D and K."]],
   "/utility": ["Where they use their abilities", ["Fill in the question at the top: which team, what type of ability, which map and side.",
     "Each pin is one use of an ability, placed where the player stood. The beam shows where they were aiming.",
     "Amber circles are places they keep going back to. Those are the ones to plan for.",

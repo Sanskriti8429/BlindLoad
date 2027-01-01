@@ -19,6 +19,7 @@ PROJECT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT))
 from app.advice import Advisor  # noqa: E402
 from app.brief import brief  # noqa: E402
+from app.coach import Coach  # noqa: E402
 from app.match import Matches  # noqa: E402
 from app.operator_profile import profile  # noqa: E402
 from app.players import Players  # noqa: E402
@@ -48,6 +49,7 @@ def make_handler(store, problem=""):
     advisor = Advisor(store, radar.examples) if store else None
     players = Players(store) if store else None
     matches = Matches(store, players) if store else None
+    coach = Coach(store) if store else None
     briefs = {}  # the data never changes while the app runs, so each brief is worked out once
 
     class Handler(BaseHTTPRequestHandler):
@@ -77,7 +79,7 @@ def make_handler(store, problem=""):
                 filters = dict(parse_qsl(url.query))
                 if url.path in ("/api/lineup", "/api/player", "/api/replay"):
                     answer = (players.lineup(filters) if url.path == "/api/lineup" else
-                              players.profile(filters) if url.path == "/api/player" else review(players, filters))
+                              players.profile(filters) if url.path == "/api/player" else review(players, filters, coach))
                     return self.send(200 if answer else 404, answer)
                 if url.path in ("/api/matches", "/api/match", "/api/round"):
                     number = filters.get("round", "")
@@ -94,7 +96,7 @@ def make_handler(store, problem=""):
                     return self.send(200 if answer else 400, answer)
                 if url.path == "/api/brief":
                     key = (filters.get("team"), filters.get("map"))
-                    answer = briefs[key] = briefs.get(key) or brief(store, radar.examples, filters)
+                    answer = briefs[key] = briefs.get(key) or brief(store, radar.examples, filters, coach)
                     return self.send(200 if answer else 404, answer)
                 if url.path.startswith("/api/radar"):
                     answer = (radar.games() if url.path.endswith("games") else
