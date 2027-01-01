@@ -61,7 +61,7 @@ def landmarks(rows):
     return out
 
 
-# Which letter belongs to which site, on a map drawn the way the game draws it.
+# Which letter belongs to which site, on a map drawn with north at the top.
 # "up" lists the sites from top to bottom, "across" from left to right. Checked against written map guides.
 SITE_ORDER = {
     "abyss": ("up", "AB"), "ascent": ("up", "AB"), "bind": ("across", "BA"), "breeze": ("across", "BA"),

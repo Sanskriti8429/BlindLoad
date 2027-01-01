@@ -16,7 +16,7 @@ Built for *Cloud9 x JetBrains: Sky's The Limit Hackathon 2026*, **Category 1: VA
 | **Game plan** | Pick an opponent and a map, then step through their habits one at a time: their trap, their attack, their sniper, their money. Each step shows the place on the map, how often it happens, how that compares with other teams, and what to do about it. Pick Cloud9 or Cloud9 GC to scout ourselves. |
 | **Players** | Meet a team: five figures on the map, each standing where that player spends most time. Open one for a profile with their role, style, favorite places, guns, first fights, kills and deaths. |
 | **Watch a match** | Any loaded professional match, round by round, with ten moving figures in 3D. Every kill gets an instant slow-motion replay: over the shooter's shoulder, along the shot, then around the victim. Click the floor anywhere to see its blind spots. Sound is optional: press **Sound** or the M key. |
-| **My replay** | Add a screen recording of your own match, mark your fights, and see where you keep dying, why, and how professionals do in the same places. The video never leaves your computer. |
+| **My replay** | Record your match in VALORANT's replay viewer and add the clips. BlindLoad finds the map, your side, your kills and deaths and where you stood, then shows where you keep dying and how professionals do in the same places. Other recordings can be marked by hand. The video never leaves your computer. |
 | **Abilities** | Where do they use traps, scouting abilities, smokes and flashes? Repeated spots, a 3D heatmap, and playback of a typical round. |
 | **Sniper** | Who holds the Operator (or Odin, Marshal, Outlaw), how often, where, whether they play forward or patiently in each part of the round, and whether it changes hands. |
 | **Guess their buy** | Replays a real match round by round: a forecast of what they will buy, the reasons, then what really happened. |
@@ -129,7 +129,7 @@ python -m pytest tests
 ## Data and credits
 
 - Match data is provided by **GRID** through the hackathon's data repository. It must not be redistributed, used commercially or used for betting. BlindLoad keeps it on your computer.
-- Maps are worked out from where players stood and who could shoot whom, and the figures are our own designs, one outfit for each agent. No Riot artwork or sounds are used; every sound is made by our own code.
+- Maps are worked out from where players stood and who could shoot whom, and the figures are our own designs, one outfit for each agent, in colors that suit the agent. No Riot artwork or sounds are used; every sound is made by our own code.
 - Includes [three.js](https://threejs.org) (MIT) and the Saira fonts (SIL Open Font License). See [web/vendor/LICENSES.txt](web/vendor/LICENSES.txt).
 - BlindLoad's own code is under the [MIT License](LICENSE).
 

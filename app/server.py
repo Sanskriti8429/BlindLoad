@@ -36,7 +36,7 @@ PAGES = {"/": ("index.html", "text/html"), "/home.js": ("home.js", "text/javascr
          "/operator": ("operator.html", "text/html"), "/operator.js": ("operator.js", "text/javascript"),
          "/radar": ("radar.html", "text/html"), "/radar.js": ("radar.js", "text/javascript"),
          "/scene.js": ("scene.js", "text/javascript"), "/sky.js": ("sky.js", "text/javascript"), "/arena.js": ("arena.js", "text/javascript"),
-         "/lay.js": ("lay.js", "text/javascript"), "/finish.js": ("finish.js", "text/javascript"), "/sound.js": ("sound.js", "text/javascript"),
+         "/lay.js": ("lay.js", "text/javascript"), "/finish.js": ("finish.js", "text/javascript"), "/sound.js": ("sound.js", "text/javascript"), "/ragdoll.js": ("ragdoll.js", "text/javascript"), "/reader.js": ("reader.js", "text/javascript"),
          "/figures.js": ("figures.js", "text/javascript"), "/stage.js": ("stage.js", "text/javascript"), "/vendor/three.js": ("vendor/three.js", "text/javascript")}
 PAGES |= {f"/vendor/{name}.woff2": (f"vendor/{name}.woff2", "font/woff2") for name in (
     "saira-latin-400-normal", "saira-latin-600-normal",

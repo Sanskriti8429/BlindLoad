@@ -25,6 +25,9 @@ function smoothPath(p, time) {
 }
 const angle = (dx, dy) => Math.atan2(dx, dy); // from game directions to the way a figure faces
 
+// How hard a hit throws the body, in metres a second: our own choice, only for the picture
+const FORCE = { operator: 4.2, marshal: 3.3, outlaw: 3.6, judge: 3.6, bucky: 3.8, shorty: 3.4, sheriff: 2.9, guardian: 2.9, odin: 2.7, ares: 2.4, vandal: 2.6, phantom: 2.4, bulldog: 2.3, spectre: 1.9, stinger: 1.8, classic: 1.6, ghost: 1.8, frenzy: 1.7, bandit: 2.2 };
+
 function stageAt(round, time) {
   return round.players.map(p => {
     const dead = p.died !== null && time >= p.died ? time - p.died : undefined, now = Math.min(time, p.died ?? time);
@@ -43,7 +46,7 @@ function stageAt(round, time) {
     }
     const end = round.kills.find(q => q.victim === p.id);
     if (end && time > end.t - 1) pin(end.x2, end.y2, Math.max(0, end.t - time));
-    if (dead !== undefined) { const k = end; if (k) { out.hit = angle(k.x2 - k.x, k.y2 - k.y); out.way = out.hit + Math.PI; } }
+    if (dead !== undefined) { const k = end; if (k) { out.hit = angle(k.x2 - k.x, k.y2 - k.y); out.way = out.hit + Math.PI; out.force = FORCE[k.gun] || 2.3; out.seed = Math.round(k.t * 100) + Math.round(k.x2) * 7 + Math.round(k.y2) * 13; } }
     return out;
   });
 }

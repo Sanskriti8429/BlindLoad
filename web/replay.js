@@ -10,39 +10,72 @@ const FIX = {
 let options, name = "", map = "", floor = [], side = "defender", moments = [], waiting = null, report = null, focus = null;
 const video = $("video"), clock2 = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 
-// ---- 1. the video, which is opened here and never sent anywhere
-function open(file) {
-  if (!file) return;
-  if (!file.type.startsWith("video/") && !/\.(mkv|mp4|mov|webm|avi)$/i.test(file.name)) {
-    $("add-problem").textContent = "That isn't a video. Choose the recording of your match.";
-    return;
-  }
+let files = [], part = 0, turns = 0; // several recordings can belong to one match
+
+// ---- 1. the recordings, which are opened here and never sent anywhere
+async function open(list) {
+  const chosen = [...list || []].filter(f => f.type.startsWith("video/") || /\.(mkv|mp4|mov|webm|avi)$/i.test(f.name));
+  if (!chosen.length) { if (list?.length) $("add-problem").textContent = "That isn't a video. Choose the recording of your match."; return; }
+  files = chosen.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   $("add-problem").textContent = "";
-  name = `${file.name}|${file.size}`;
-  video.src = URL.createObjectURL(file);
-  video.onerror = () => {
-    $("add").hidden = false;
-    $("choose").hidden = $("work").hidden = true;
-    $("add-problem").textContent = "Your browser can't play this file. Save or convert it as MP4 (H.264) and add it again.";
-  };
+  name = files.map(f => `${f.name}|${f.size}`).join("|");
   const saved = store.get("replay:" + name);
   $("add").hidden = true;
-  if (saved && options.thumbs[saved.map]) { moments = saved.moments; side = saved.side; begin(saved.map); return; }
+  if (saved && options.thumbs[saved.map]) { moments = saved.moments; side = saved.side; turns = saved.turns || 0; begin(saved.map); return; }
   moments = [];
+  const answer = await readAll();
+  if (answer.ok) for (const { kind, part, t, side, x, y } of answer.moments) moments.push({ kind, part, t, side, x, y, why: "", found: true });
+  if (answer.ok && answer.map) {
+    side = moments[0]?.side || side; turns = answer.turns; // the map lies the way the minimap does in the video
+    const n = moments.filter(m => m.kind === "death").length, lost = moments.filter(m => m.x === undefined).length;
+    $("found").textContent = moments.length ? `Found by BlindLoad on ${title(answer.map)}: ${plural(n, "death")} and ${plural(moments.length - n, "kill")}.${lost ? ` For ${lost} of them it couldn't see where you stood. Press "Place" to show it.` : ""} Press Watch to check them.` : `This is ${title(answer.map)}, but the kill feed shows no kill or death of the player you followed. You can still mark fights by hand.`;
+    const who = document.createElement("img"); who.src = answer.name; who.alt = "The player you followed"; $("found").prepend(who);
+    $("found").hidden = false;
+    begin(answer.map);
+    return;
+  }
+  $("choose-why").textContent = { stopped: "", video: "", viewer: "This doesn't look like VALORANT's replay viewer, so please mark your fights by hand. First choose the map.", shape: "Only widescreen (16:9) recordings can be read automatically, so please mark your fights by hand. First choose the map." }[answer.reason] ?? "The map couldn't be read from this recording.";
+  if (answer.reason === "video") { $("add").hidden = false; $("add-problem").textContent = "Your browser can't play this file. Save or convert it as MP4 (H.264) and add it again."; return; }
   $("choose").hidden = false;
   $("tiles").replaceChildren(...options.all_maps.map(m => mapTile(m, "", options.thumbs[m], () => begin(m))));
 }
+async function readAll() {
+  let stopped = false;
+  $("reading").hidden = false; $("by-hand").onclick = () => { stopped = true; };
+  const began = performance.now(), tell = (p, text) => {
+    const left = (performance.now() - began) / 1000 * (1 / Math.max(p, 0.01) - 1);
+    $("reading-bar").style.width = `${Math.round(p * 100)}%`;
+    $("reading-text").textContent = `${text}.${p > 0.04 && left > 8 ? ` About ${left > 90 ? plural(Math.round(left / 60), "minute") : `${Math.round(left / 5) * 5} seconds`} left.` : ""}`;
+  };
+  tell(0, "Opening");
+  try {
+    const floors = Object.fromEntries(await Promise.all(options.all_maps.map(async m => [m, (await (await fetch("/api/ground?" + new URLSearchParams({ map: m }))).json()).floor])));
+    return await Reader.read(files, floors, tell, () => stopped);
+  } catch (e) { console.warn(e); return { ok: false, reason: e.message === "video" ? "video" : "other" }; } finally { $("reading").hidden = true; }
+}
+function show(i) { // puts one of the recordings on the screen
+  part = i;
+  if (video.src) URL.revokeObjectURL(video.src);
+  video.src = URL.createObjectURL(files[i]);
+  video.playbackRate = rate;
+  video.onerror = () => { $("hint").textContent = "Your browser can't play this clip. Save or convert it as MP4 (H.264)."; };
+  $("parts").hidden = files.length < 2;
+  $("parts").replaceChildren(...files.map((_, k) => { const b = document.createElement("button"); b.type = "button"; b.textContent = `Clip ${k + 1}`; b.setAttribute("aria-pressed", k === i); b.onclick = () => show(k); return b; }));
+}
+let rate = 1;
+const placed = m => Number.isFinite(m.x), at_ = m => `${files.length > 1 ? `clip ${(m.part || 0) + 1}, ` : ""}${clock2(m.t)}`;
 
 // ---- 2. marking fights
 async function begin(m) {
   map = m;
   $("choose").hidden = true;
   $("work").hidden = false;
+  show(0);
   floor = (await (await fetch("/api/ground?" + new URLSearchParams({ map }))).json()).floor;
   setSide(side);
   refresh();
 }
-const save = () => store.set("replay:" + name, { map, side, moments });
+const save = () => store.set("replay:" + name, { map, side, moments, turns });
 
 function setSide(s) {
   side = s;
@@ -52,23 +85,29 @@ function setSide(s) {
 }
 function mark(kind) {
   video.pause();
-  waiting = { kind, t: video.currentTime };
+  waiting = { kind, t: video.currentTime, part };
   report = focus = null;
   $("whys").hidden = true;
   refresh();
 }
 function place(e) {
   if (!waiting) return;
-  const box = $("canvas").getBoundingClientRect(), m = openMap($("canvas"), floor, 0), [cx, cy] = m.at(0, 0);
-  const y = (e.clientX - box.left - cx) / m.k, x = -(e.clientY - box.top - cy) / m.k;
+  const box = $("canvas").getBoundingClientRect(), m = openMap($("canvas"), floor, turns), [cx, cy] = m.at(0, 0), [ax, ay] = m.at(1000, 0), [bx, by] = m.at(0, 1000);
+  const u = e.clientX - box.left - cx, v = e.clientY - box.top - cy, n = (ax - cx) * (by - cy) - (ay - cy) * (bx - cx); // from the screen back to the map, whichever way it is turned
+  const x = 1000 * (u * (by - cy) - v * (bx - cx)) / n, y = 1000 * (v * (ax - cx) - u * (ay - cy)) / n;
   if (!floor.some(([a, b]) => Math.hypot(a * 100 + 50 - x, b * 100 + 50 - y) < 500)) { $("hint").textContent = "That's outside the map. Click on the lit floor, where you were standing."; draw(); return; }
-  const moment = { ...waiting, side, x: Math.round(x), y: Math.round(y), why: "" };
-  moments.push(moment);
-  moments.sort((a, b) => a.t - b.t);
+  const old = waiting.again, moment = old || { ...waiting, side, why: "" };
+  moment.x = Math.round(x); moment.y = Math.round(y);
+  if (!old) moments.push(moment);
+  moments.sort((a, b) => (a.part || 0) - (b.part || 0) || a.t - b.t);
   waiting = null;
   save();
   refresh();
+  if (old) return;
   if (moment.kind === "kill") { video.play(); return; }
+  askWhy(moment);
+}
+function askWhy(moment) {
   $("hint").textContent = "What happened? One click, or skip it.";
   $("whys").hidden = false;
   $("whys").replaceChildren(...[...WHYS, "Skip"].map(w => {
@@ -82,18 +121,21 @@ function place(e) {
 
 function refresh() {
   const deaths = moments.filter(m => m.kind === "death").length;
-  $("hint").textContent = waiting ? "Now click the map where you were." : moments.length ? "Keep watching. Press D or K at the next fight." : "Press play. When you die press D, and when you get a kill press K.";
+  $("hint").textContent = waiting ? "Now click the map where you were." : moments.some(m => m.found) ? "Something missing? Press D when you die or K when you get a kill." : moments.length ? "Keep watching. Press D or K at the next fight." : "Press play. When you die press D, and when you get a kill press K.";
   document.querySelector(".mini").classList.toggle("ask-here", !!waiting);
   $("count").textContent = moments.length ? `${plural(deaths, "death")}, ${plural(moments.length - deaths, "kill")}` : "Nothing marked yet";
   $("undo").hidden = !moments.length;
-  $("insights").disabled = moments.length < 3;
-  $("insights").textContent = moments.length < 3 ? `Mark ${3 - moments.length} more` : report ? "Back to marking" : "See what to fix";
+  const ready = moments.filter(placed).length;
+  $("insights").disabled = !ready;
+  $("insights").textContent = !ready ? "Nothing to compare yet" : report ? "Back to the list" : "See what to fix";
   $("moments").hidden = !!report;
   $("report").hidden = !report;
   $("moments").replaceChildren(...moments.map((m, i) => {
     const li = document.createElement("li");
     make(li, "span", "", `${m.kind === "death" ? "Died" : "Got a kill"} ${m.side === "defender" ? "defending" : "attacking"}${m.why ? `. ${m.why}` : ""}`);
-    clip(li, m.t);
+    clip(li, m);
+    if (!placed(m)) { const p = make(li, "button", "", "Place"); p.type = "button"; p.onclick = () => { waiting = { kind: m.kind, t: m.t, again: m }; report = null; refresh(); }; }
+    if (waiting?.again === m) li.className = "here";
     const x = make(li, "button", "", "Remove");
     x.type = "button";
     x.onclick = () => { moments.splice(i, 1); save(); refresh(); };
@@ -101,15 +143,16 @@ function refresh() {
   }));
   draw();
 }
-function clip(parent, t) {
-  const b = make(parent, "button", "", `Watch ${clock2(t)}`);
+function clip(parent, m) { // m: a moment, or its time as the server knows it
+  const at = typeof m === "number" ? { part: Math.floor(m / LONG), t: m % LONG } : m, b = make(parent, "button", "", `Watch ${at_(at)}`);
   b.type = "button";
-  b.onclick = () => { video.currentTime = Math.max(0, t - 5); video.play(); };
+  b.onclick = () => { if (at.kind === "death" && !at.why) askWhy(at); const go = () => { video.currentTime = Math.max(0, at.t - 5); video.play(); }; if ((at.part || 0) === part) go(); else { show(at.part || 0); video.onloadedmetadata = () => { video.onloadedmetadata = null; go(); }; } };
 }
+const LONG = 100000; // the server only knows one time, so the clip's number goes in front
 
 function draw() {
   if (!floor.length || $("work").hidden) return;
-  const m = openMap($("canvas"), floor, 0), g = m?.g;
+  const m = openMap($("canvas"), floor, turns), g = m?.g;
   if (!m) return;
   g.font = "600 13px 'Saira Condensed', sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
   for (const p of atlas[map] || []) {
@@ -117,13 +160,13 @@ function draw() {
     g.fillStyle = p.kind === "site" ? "#dbe7eb" : "rgba(7,13,18,.75)"; g.fillRect(x - w / 2, y - 10, w, 20);
     g.fillStyle = p.kind === "site" ? "#070d12" : "#a5bfca"; g.fillText(p.text, x, y + 1);
   }
-  for (const s of moments) {
+  for (const s of moments.filter(placed)) {
     const [x, y] = m.at(s.x, s.y);
     if (s.kind === "kill") { dot(g, x, y, 5.5); continue; }
     g.strokeStyle = CORAL; g.lineWidth = 3; g.beginPath();
     g.moveTo(x - 5, y - 5); g.lineTo(x + 5, y + 5); g.moveTo(x + 5, y - 5); g.lineTo(x - 5, y + 5); g.stroke();
   }
-  for (const r of report?.repeats || []) {
+  for (const r of [...report?.repeats || [], ...focus && !report?.repeats.includes(focus) ? [focus] : []]) {
     const [x, y] = m.at(r.x, r.y);
     g.strokeStyle = AMBER; g.lineWidth = focus === r ? 5 : 2.5; g.beginPath(); g.arc(x, y, Math.max(800 * m.k, 16), 0, 7); g.stroke();
   }
@@ -133,7 +176,7 @@ function draw() {
 async function analyse() {
   if (report) { report = null; refresh(); return; }
   video.pause();
-  const q = moments.map(({ kind, side: s, x, y, t, why }) => ({ kind, side: s, x, y, t: Math.round(t), why }));
+  const q = moments.filter(placed).map(({ kind, side: s, x, y, t, part, why }) => ({ kind, side: s, x, y, t: (part || 0) * LONG + Math.floor(t), why }));
   const res = await fetch("/api/replay?" + new URLSearchParams({ map, moments: JSON.stringify(q) }));
   if (!res.ok) { $("hint").textContent = "That didn't work. Check that the app is still running, then try again."; return; }
   report = await res.json();
@@ -166,10 +209,15 @@ async function analyse() {
     const ra = a.kills / (a.kills + a.deaths), rb = b.kills / (b.kills + b.deaths), weak = ra < rb ? "attacking" : "defending";
     if (Math.abs(ra - rb) >= 0.15) add(`Work on ${weak}`, `Attacking: ${plural(a.kills, "kill")}, ${plural(a.deaths, "death")}. Defending: ${plural(b.kills, "kill")}, ${plural(b.deaths, "death")}.`, "Look at those rounds first. That's where you have the most to gain.");
   }
-  const single = report.risky.filter(m => !report.repeats.some(r => Math.hypot(r.x - m.x, r.y - m.y) < 800));
-  for (const m of single.slice(0, 2)) add("A risky place to fight", `At ${clock2(m.t)} you died ${doing(m.side)}${m.where ? ` ${m.where}` : ""}. Pros won only ${m.pros.won} of ${m.pros.of} fights from there.`, "Avoid standing here, or use an ability before you do.", [m.t]);
-  if (!box.children.length) add("No clear pattern yet", "Your deaths are in different places, for different reasons.", "Mark a full match. Patterns usually need 10 or more deaths.");
-  if (moments.length < 12) make(box, "p", "note", `From ${plural(moments.length, "moment")}. Mark a full match for advice you can trust.`);
+  const inRepeat = m => report.repeats.some(r => Math.hypot(r.x - m.x, r.y - m.y) < 800), when = m => at_({ part: Math.floor(m.t / LONG), t: m.t % LONG });
+  const single = report.moments.filter(m => m.kind === "death" && m.pros.of >= 8 && !inRepeat(m)).sort((a, b) => a.pros.won / a.pros.of - b.pros.won / b.pros.of);
+  for (const m of single.slice(0, 3)) {
+    const won = m.pros.won / m.pros.of, d = add(won <= 0.42 ? "A risky place to fight" : won >= 0.55 ? "A good place, but it went wrong" : "An even fight", `You died here ${doing(m.side)}${m.where ? `, ${m.where}` : ""} (${when(m)}). Pros won ${m.pros.won} of ${m.pros.of} fights from this place (${percent(m.pros.won, m.pros.of)}%).`,
+      won <= 0.42 ? "Avoid standing here, or use an ability before you do." : won >= 0.55 ? "Watch the clip: look at how you were caught, not at where you stood." : "It could go either way. Make it uneven: bring a teammate or use an ability first.", [m.t], m);
+    learn(d, { ...m.pros, side: m.side });
+  }
+  if (!box.children.length) add("No clear pattern yet", "We have too few pro fights from the places where you died, and no place comes back.", "Add a full match. Patterns usually need 10 or more deaths.");
+  if (report.moments.length < 12) make(box, "p", "note", `From ${plural(report.moments.length, "moment")}. Add a full match for advice you can trust.`);
   explain(box);
   refresh();
   $("hint").textContent = "Point at a tip to see it on the map. Press Watch to see the clip.";
@@ -178,13 +226,13 @@ async function analyse() {
 async function start() {
   options = await getOptions();
   if (!options) return;
-  $("file").onchange = e => open(e.target.files[0]);
-  for (const kind of ["dragover", "dragleave", "drop"]) $("drop").addEventListener(kind, e => { e.preventDefault(); $("drop").classList.toggle("over", kind === "dragover"); if (kind === "drop") open(e.dataTransfer.files[0]); });
+  $("file").onchange = e => open(e.target.files);
+  for (const kind of ["dragover", "dragleave", "drop"]) $("drop").addEventListener(kind, e => { e.preventDefault(); $("drop").classList.toggle("over", kind === "dragover"); if (kind === "drop") open(e.dataTransfer.files); });
   $("def").onclick = () => setSide("defender");
   $("att").onclick = () => setSide("attacker");
   $("died").onclick = () => mark("death");
   $("killed").onclick = () => mark("kill");
-  $("fast").onclick = () => { video.playbackRate = { 1: 1.5, 1.5: 2, 2: 1 }[video.playbackRate] || 1; $("fast").textContent = `Speed ${video.playbackRate}x`; };
+  $("fast").onclick = () => { video.playbackRate = rate = { 1: 1.5, 1.5: 2, 2: 1 }[video.playbackRate] || 1; $("fast").textContent = `Speed ${video.playbackRate}x`; };
   $("canvas").onclick = place;
   $("undo").onclick = () => { if (waiting) waiting = null; else moments.pop(); $("whys").hidden = true; report = null; save(); refresh(); };
   $("insights").onclick = analyse;

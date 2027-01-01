@@ -1,6 +1,7 @@
 "use strict";
-/* The people on the map. Our own designs: every agent always wears the same outfit, so
-   you can tell them apart, but the outfits are made up here and don't copy the game's.
+/* The people on the map. Our own designs: every agent always wears the same outfit in its own
+   colours, so you can tell them apart, but the outfits are made up here and don't copy the game's.
+   What glows (visor, chest, arms) has the team's colour.
    A figure faces +x, stands 1.8 m tall, and is moved by a skeleton of 21 bones. */
 
 const FigureKit = (() => {
@@ -18,19 +19,27 @@ const FigureKit = (() => {
   const SUITS = [[0x2b3440, 0x4a6078, 0x9aa6b2], [0x3a3f33, 0x6b7346, 0xb3ab86], [0x3d2b2c, 0x8a4036, 0xc2a898], [0x20343a, 0x2f7f86, 0xa6c0c0], [0x33294a, 0x6a4fa0, 0xb0a6cc],
     [0x4a4238, 0xa07c48, 0xd6c6a4], [0x1f2126, 0x8c2f44, 0x8b9098], [0x26352c, 0x3f7a52, 0xaebfa8], [0x4c525a, 0xc9ced2, 0xe8ebec], [0x3a2a22, 0xb8612c, 0xccb49c]];
   const HEADS = ["visor", "goggles", "crest", "cap", "dome", "wrap", "hood", "plate"], BODIES = ["vest", "jacket", "armour", "poncho", "coat"], BACKS = ["pack", "fins", "tanks", "shield", "roll", "dish", "scarf"];
-  // agent: head, body, back, suit. Chosen only to look different from each other.
+  // agent: head, body, back, plain suit. Chosen only to look different from each other.
   const OUTFITS = Object.fromEntries(Object.entries({
     astra: "0 2 3 8", breach: "3 1 4 3", brimstone: "4 0 5 4", chamber: "5 1 0 7", clove: "2 2 2 1", cypher: "0 1 1 9", deadlock: "7 3 4 2", fade: "4 2 6 5", gekko: "7 0 3 0", harbor: "2 1 5 6",
     iso: "3 0 6 1", jett: "7 2 2 9", kayo: "6 3 4 8", killjoy: "2 4 1 4", miks: "1 2 0 2", neon: "5 3 3 6", omen: "1 1 2 5", phoenix: "4 4 0 3", raze: "0 4 6 7", reyna: "3 3 1 0",
-    sage: "1 0 1 6", skye: "0 3 0 4", sova: "4 1 2 9", tejo: "5 0 1 8", veto: "2 3 6 9", viper: "3 2 5 8", vyse: "1 4 3 7", waylay: "6 0 0 2", yoru: "5 4 2 1" }).map(([k, v]) => [k, v.split(" ").map(Number)]));
+    sage: "1 0 1 6", skye: "0 3 0 4", sova: "4 1 2 9", tejo: "5 0 1 8", veto: "2 3 6 9", viper: "3 2 5 8", vyse: "1 2 3 7", waylay: "6 0 0 2", yoru: "5 4 2 1" }).map(([k, v]) => [k, v.split(" ").map(Number)]));
   const PLAIN = { Duelist: [2, 0, 1], Initiator: [1, 0, 5], Controller: [6, 4, 0], Sentinel: [0, 2, 3] };
+  // agent: cloth, second cloth, plates, details. Only the colours follow the agent, never the shapes.
+  const COLOURS = { astra: [0x3a2560, 0x6a3fa8, 0xd9b24a, 0xf0c95a], breach: [0x33302e, 0x8a5530, 0xa9adb0, 0xf07a28], brimstone: [0x4a3524, 0xb5622c, 0xcdb891, 0xff8a3c], chamber: [0x1f2a44, 0xece6d8, 0xc9a24a, 0xe2bd5e],
+    clove: [0x2c2740, 0xe88fc0, 0xb9a3e8, 0xff9fd6], cypher: [0x2b3350, 0xe6e4dc, 0x8fa0b8, 0x58b7e8], deadlock: [0x2a323c, 0xdfe6ea, 0x9fb4c2, 0x7fd0ee], fade: [0x17181c, 0x3a3440, 0x8f8a90, 0xd0483e],
+    gekko: [0x23262a, 0x9ad63a, 0xd8e0c8, 0xf5e04a], harbor: [0x1d3a4a, 0x1f8f96, 0xd2aa55, 0x55d3d6], iso: [0x241d3c, 0x5b3fb0, 0xb9b4cf, 0x9a6bff], jett: [0x26324a, 0xdfeaf2, 0x8cc4ea, 0x5fb4f0],
+    kayo: [0x2a3140, 0x55647c, 0xaeb9c6, 0x9b5cf0], killjoy: [0x2a5a48, 0xf4c522, 0x3a3f4a, 0xffd93a], miks: [0x40276e, 0xf2b61e, 0x8a5ad0, 0x7ad860], neon: [0x16245c, 0x2347b8, 0xffd21f, 0xffe23a],
+    omen: [0x1d1f36, 0x3b3d6a, 0x6f7898, 0x6f8cff], phoenix: [0x23211f, 0xf2ede2, 0xd8a036, 0xff7a1e], raze: [0x4a4a34, 0xe87722, 0x8c8f7a, 0x35b7a6], reyna: [0x2a1838, 0x7a2a8c, 0xc9a050, 0xd04bf0],
+    sage: [0xdfeeea, 0x39c0b4, 0xf4f8f6, 0x6ff0de], skye: [0x4a3a2a, 0x3f9a58, 0x2b8f8a, 0xf2a13c], sova: [0x2c3a58, 0x3f6ea8, 0xcfd6dc, 0xe0b45a], tejo: [0x2f3a52, 0xd9a93a, 0x6b5a3c, 0xf07a2a],
+    veto: [0x5a2530, 0x1f2a30, 0xe2d5b8, 0x3f9be0], viper: [0x17231c, 0x2f6a3c, 0x59635c, 0x7dff4a], vyse: [0x33303f, 0xe8e6ee, 0x7a5ab0, 0xf2cc3a], waylay: [0x15161c, 0xf0b93a, 0x2a4a9a, 0x6fe0f0], yoru: [0x141c3a, 0x2c55d8, 0xe6ebf5, 0x6fa0ff] };
   function outfit(agent, role, name = "") { // for somebody whose agent isn't known: the usual outfit of the role
-    const key = String(agent || "").toLowerCase().replace(/[^a-z]/g, ""), o = OUTFITS[key] || [...(PLAIN[role] || PLAIN.Duelist), [...name].reduce((n, c) => (n * 33 + c.charCodeAt(0)) >>> 0, 7) % SUITS.length];
-    return { head: HEADS[o[0]], body: BODIES[o[1]], back: BACKS[o[2]], suit: o[3], size: role === "Sentinel" ? 2 : role === "Duelist" ? 0 : 1, key: o.join() + "," + (role === "Sentinel" ? 2 : role === "Duelist" ? 0 : 1) };
+    const who = String(agent || "").toLowerCase().replace(/[^a-z]/g, ""), o = OUTFITS[who] || [...(PLAIN[role] || PLAIN.Duelist), [...name].reduce((n, c) => (n * 33 + c.charCodeAt(0)) >>> 0, 7) % SUITS.length], size = role === "Sentinel" ? 2 : role === "Duelist" ? 0 : 1;
+    return { head: HEADS[o[0]], body: BODIES[o[1]], back: BACKS[o[2]], suit: COLOURS[who] || SUITS[o[3]], size, key: `${COLOURS[who] ? who : o.join()},${size}` };
   }
 
   function maker(team, suit, fine) { // fine: 1 for close by, 0 for far away
-    const parts = [], [cloth, second, plate] = SUITS[suit], dark = 0x14181d, rubber = 0x1c2025, steel = 0x4a525b;
+    const parts = [], [cloth, second, plate, detail = team] = suit, dark = 0x14181d, rubber = 0x1c2025, steel = 0x4a525b;
     // surf: roughness, metal, own light
     const finish = { cloth: [0.92, 0, 0], plate: [0.42, 0.35, 0], metal: [0.32, 0.85, 0], rubber: [0.78, 0, 0], glass: [0.08, 0.6, 0.25], light: [0.4, 0, 1], paint: [0.45, 0.15, 0.16], skin: [0.6, 0, 0] };
     function add(g, color, kind, bone, blend) { // blend(p) may share a point between two bones
@@ -74,11 +83,11 @@ const FigureKit = (() => {
     const ease = (v, a, b) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
     const can = (r1, r2, len, sides) => new T.CylinderGeometry(r1, r2, len, fine ? sides : 6), hoop = (r, w, sides) => new T.TorusGeometry(r, w, fine ? 8 : 4, fine ? sides : 10);
     const done = () => { const shape = T.mergeGeometries(parts); shape.boundingSphere = new T.Sphere(V(0, 1, 0), 3); return shape; };
-    return { add, loft, block, ball, rod, ease, can, hoop, done, cloth, second, plate, dark, rubber, steel };
+    return { add, loft, block, ball, rod, ease, can, hoop, done, cloth, second, plate, detail, dark, rubber, steel };
   }
 
   function build(o, team, fine) {
-    const { add, loft, block, ball, rod, ease, can, hoop, done, cloth, second, plate, dark, rubber, steel } = maker(team, o.suit, fine);
+    const { add, loft, block, ball, rod, ease, can, hoop, done, cloth, second, plate, detail, dark, rubber, steel } = maker(team, o.suit, fine);
     const heavy = o.size === 2, k = heavy ? 1.10 : o.size ? 1 : 0.95, armour = o.body === "armour", loose = o.body === "jacket" || o.body === "coat" || o.body === "poncho";
 
     // ---- body
@@ -91,7 +100,7 @@ const FigureKit = (() => {
       add(loft([[-0.004, 0.235, z, 0.066 * k, 0.062 * k], [0, 0.12, z, 0.066 * k, 0.058 * k], [0.018, 0.075, z, 0.092, 0.060]], 16), rubber, "rubber", null, p => { const a = ease(p.y, 0.07, 0.15); return [["shin" + L, a], ["foot" + L, 1 - a]]; });
       add(block(0.265 * (heavy ? 1.08 : 1), 0.075, 0.108 * k, 0.062, 0.058, z, 0.034), rubber, "rubber", "foot" + L);
       add(block(0.285 * (heavy ? 1.08 : 1), 0.028, 0.114 * k, 0.062, 0.016, z, 0.012), dark, "rubber", "foot" + L);
-      add(block(0.05, 0.03, 0.09, 0.168, 0.072, z, 0.012, -0.3), team, "paint", "foot" + L);
+      add(block(0.05, 0.03, 0.09, 0.168, 0.072, z, 0.012, -0.3), detail, "paint", "foot" + L);
       add(block(0.12, 0.13, 0.045, 0.0, 0.74, z + out * 0.104 * k, 0.015, 0, 0, 0), second, "cloth", "leg" + L); // thigh pocket
       add(block(0.125, 0.022, 0.05, 0.0, 0.785, z + out * 0.106 * k, 0.008), dark, "rubber", "leg" + L);
 
@@ -106,7 +115,7 @@ const FigureKit = (() => {
       const pad = armour ? 1.35 : 1;
       if (o.body === "jacket") add(loft([[0, 1.50, az * 0.80, 0.070, 0.066], [0, 1.44, az * 1.06, 0.098 * k, 0.086 * k], [0, 1.30, az * 1.08, 0.088 * k, 0.078 * k], [0, 1.18, az * 1.03, 0.078 * k, 0.070 * k], [0, 1.03, az, 0.070 * k, 0.062 * k], [0, 0.955, az, 0.052 * k, 0.046 * k]]), second, "cloth", null, arm);
       else if (!loose) { add(loft([[0, 1.505, az * 1.02, 0.04, 0.035, 2.5], [0, 1.49, az * 1.12, 0.088 * pad, 0.070 * pad, 2.6], [0, 1.40, az * 1.20, 0.094 * pad, 0.066 * pad, 2.6], [0, 1.345, az * 1.19, 0.078 * pad, 0.052 * pad, 2.6]], 16, true), plate, "plate", null, p => [["chest", 0.35], ["arm" + L, 0.65]]);
-        add(block(0.062, 0.062, 0.012, 0, 1.425, az * 1.20 + out * 0.064 * pad, 0.004, Math.PI / 4), team, "paint", null, () => [["chest", 0.35], ["arm" + L, 0.65]]); }
+        add(block(0.062, 0.062, 0.012, 0, 1.425, az * 1.20 + out * 0.064 * pad, 0.004, Math.PI / 4), detail, "paint", null, () => [["chest", 0.35], ["arm" + L, 0.65]]); }
     }
     const trunk = p => { const a = ease(p.y, 0.96, 1.12), b = ease(p.y, 1.12, 1.32); return [["hips", 1 - a], ["spine", a * (1 - b)], ["chest", a * b]]; };
     add(loft([[0, 0.845, 0, 0.085, 0.11], [0, 0.90, 0, 0.122 * k, 0.168 * k, 2.3], [0, 0.98, 0, 0.118 * k, 0.162 * k, 2.3], [0, 1.06, 0, 0.104 * k, 0.144 * k, 2.3], [0.004, 1.16, 0, 0.116 * k, 0.160 * k, 2.3], [0.004, 1.30, 0, 0.130 * k, 0.186 * k, 2.4], [-0.004, 1.42, 0, 0.122 * k, 0.186 * k, 2.4], [-0.008, 1.49, 0, 0.088 * k, 0.130 * k], [0, 1.53, 0, 0.062, 0.066]], 26), cloth, "cloth", null, trunk);
@@ -129,7 +138,7 @@ const FigureKit = (() => {
       add(loft([[0, 1.015, 0, 0.132 * k, 0.178 * k, 2.4], [0.004, 1.05, 0, 0.150 * k, 0.196 * k, 2.4], [0.006, 1.16, 0, 0.158 * k, 0.204 * k, 2.5], [0.004, 1.30, 0, 0.162 * k, 0.212 * k, 2.5], [0, 1.42, 0, 0.146 * k, 0.204 * k, 2.4], [-0.004, 1.49, 0, 0.108 * k, 0.144 * k]], 26, true), second, "cloth", null, trunk);
       for (const y of [1.10, 1.21, 1.32]) add(loft([[0.005, y - 0.006, 0, 0.163 * k, 0.210 * k, 2.5], [0.005, y + 0.006, 0, 0.163 * k, 0.210 * k, 2.5]], 24, true), cloth, "cloth", null, trunk);
       add(loft([[-0.006, 1.465, 0, 0.112, 0.128], [-0.010, 1.545, 0, 0.114, 0.118], [-0.010, 1.575, 0, 0.100, 0.104]], 22, true), second, "cloth", "chest");
-      add(block(0.014, 0.36, 0.020, 0.166 * k, 1.24, 0, 0.005), team, "paint", null, trunk);
+      add(block(0.014, 0.36, 0.020, 0.166 * k, 1.24, 0, 0.005), detail, "paint", null, trunk);
       add(block(0.03, 0.055, 0.09, 0.160 * k, 1.36, -0.09, 0.01, 0.05), plate, "plate", "chest");
     } else if (o.body === "coat") { // long coat, open at the front, over a plain vest
       add(loft([[0.004, 1.00, 0, 0.140 * k, 0.184 * k, 2.4], [0.004, 1.16, 0, 0.146 * k, 0.190 * k, 2.6], [0.004, 1.32, 0, 0.154 * k, 0.206 * k, 2.6], [0, 1.43, 0, 0.142 * k, 0.200 * k, 2.4], [-0.004, 1.49, 0, 0.100 * k, 0.138 * k]], 26, true, 0.40, Math.PI * 2 - 0.40), second, "cloth", null, trunk);
@@ -138,11 +147,11 @@ const FigureKit = (() => {
       add(block(0.02, 0.030, 0.090 * k, 0.142 * k, 1.36, 0, 0.007, 0.06), team, "light", "chest");
       for (const [a, b, L] of [[0.42, Math.PI - 0.06, "R"], [Math.PI + 0.06, Math.PI * 2 - 0.42, "L"]]) { const tail = p => { const h = ease(p.y, 0.62, 1.0); return [["hips", h], ["leg" + L, (1 - h) * 0.72], ["hips", (1 - h) * 0.28]]; };
         add(loft([[0, 1.03, 0, 0.135, 0.178, 2.3], [-0.004, 0.88, 0, 0.158, 0.204, 2.3], [-0.014, 0.66, 0, 0.190, 0.232, 2.3], [-0.024, 0.46, 0, 0.216, 0.252, 2.3]], 16, true, a, b), second, "cloth", null, tail);
-        add(loft([[-0.0235, 0.485, 0, 0.215, 0.252, 2.3], [-0.0245, 0.455, 0, 0.220, 0.256, 2.3]], 16, true, a, b), team, "paint", null, tail); }
+        add(loft([[-0.0235, 0.485, 0, 0.215, 0.252, 2.3], [-0.0245, 0.455, 0, 0.220, 0.256, 2.3]], 16, true, a, b), detail, "paint", null, tail); }
     } else if (o.body === "poncho") { // short cloak over the shoulders
       const drape = p => { const out = ease(Math.abs(p.z), 0.16, 0.30), L = p.z < 0 ? "L" : "R"; return [["chest", 1 - out * 0.45], ["arm" + L, out * 0.45]]; };
       add(loft([[0, 1.075, 0, 0.215 * k, 0.330 * k, 2.2], [0, 1.16, 0, 0.206 * k, 0.318 * k, 2.2], [0, 1.30, 0, 0.184 * k, 0.290 * k, 2.2], [0, 1.41, 0, 0.158 * k, 0.246 * k, 2.2], [-0.004, 1.475, 0, 0.120 * k, 0.170 * k], [-0.006, 1.52, 0, 0.090, 0.096]], 28, true), second, "cloth", null, drape);
-      add(loft([[0, 1.070, 0, 0.219 * k, 0.334 * k, 2.2], [0, 1.100, 0, 0.217 * k, 0.331 * k, 2.2]], 28, true), team, "paint", null, drape);
+      add(loft([[0, 1.070, 0, 0.219 * k, 0.334 * k, 2.2], [0, 1.100, 0, 0.217 * k, 0.331 * k, 2.2]], 28, true), detail, "paint", null, drape);
       add(loft([[0, 1.225, 0, 0.199 * k, 0.309 * k, 2.2], [0, 1.255, 0, 0.195 * k, 0.303 * k, 2.2]], 28, true), plate, "cloth", null, drape);
       add(loft([[0.0, 1.480, 0, 0.112, 0.124], [0.004, 1.530, 0, 0.114, 0.118], [0.004, 1.560, 0, 0.092, 0.094]], 20, true), second, "cloth", "neck");
       add(can(0.026, 0.026, 0.014, 12).rotateZ(-Math.PI / 2).translate(0.128 * k, 1.455, 0), team, "light", "chest");
@@ -164,10 +173,10 @@ const FigureKit = (() => {
     const lenses = (size, y) => { for (const z of [-1, 1]) { add(can(size, size * 1.1, 0.036, 16).rotateZ(-Math.PI / 2).rotateY(-z * 0.18).translate(hx + 0.098, y, z * 0.040), dark, "rubber", "head"); add(can(size * 0.82, size * 0.82, 0.008, 16).rotateZ(-Math.PI / 2).rotateY(-z * 0.18).translate(hx + 0.117, y, z * 0.043), team, "light", "head"); } add(loft([[hx - 0.006, y - 0.012, 0, 0.116, 0.096, 2.2], [hx - 0.006, y + 0.012, 0, 0.116, 0.096, 2.2]], 22, true), dark, "rubber", "head"); };
     if (H === "visor") { shell(); glass(); mask(second); ears(); for (const z of [-1, 1]) add(can(0.017, 0.019, 0.022, 12).rotateZ(-Math.PI / 2 + 0.35).rotateY(-z * 0.55).translate(hx + 0.094, 1.612, z * 0.034), dark, "rubber", "head"); }
     else if (H === "goggles") { shell(); mask(cloth); ears(); lenses(0.034, 1.718); add(block(0.05, 0.035, 0.07, hx + 0.085, 1.832, 0, 0.01, -0.5), dark, "metal", "head"); }
-    else if (H === "crest") { shell(); glass(); mask(plate); for (let i = 0; i < 5; i++) add(block(0.062, 0.050 - i * 0.004, 0.014, hx + 0.075 - i * 0.045, 1.868 - Math.abs(i - 1.2) * 0.013, 0, 0.005, -0.38 + i * 0.26), team, "paint", "head"); }
+    else if (H === "crest") { shell(); glass(); mask(plate); for (let i = 0; i < 5; i++) add(block(0.062, 0.050 - i * 0.004, 0.014, hx + 0.075 - i * 0.045, 1.868 - Math.abs(i - 1.2) * 0.013, 0, 0.005, -0.38 + i * 0.26), detail, "paint", "head"); }
     else if (H === "cap") { // field cap, headset and a scarf over the face
       add(loft([[hx - 0.008, 1.752, 0, 0.112, 0.094, 2.1], [hx - 0.008, 1.800, 0, 0.114, 0.096, 2.1], [hx - 0.010, 1.838, 0, 0.098, 0.084], [hx - 0.012, 1.852, 0, 0.050, 0.044], [hx - 0.012, 1.855, 0, 0.012, 0.010]], 22), second, "cloth", "head");
-      add(block(0.105, 0.012, 0.135, hx + 0.128, 1.758, 0, 0.005, -0.16), second, "cloth", "head"); add(block(0.012, 0.030, 0.055, hx + 0.103, 1.800, 0, 0.004), team, "paint", "head");
+      add(block(0.105, 0.012, 0.135, hx + 0.128, 1.758, 0, 0.005, -0.16), second, "cloth", "head"); add(block(0.012, 0.030, 0.055, hx + 0.103, 1.800, 0, 0.004), detail, "paint", "head");
       mask(cloth); ears(); add(block(0.022, 0.034, 0.145, hx + 0.090, 1.712, 0, 0.010), team, "glass", "head"); add(rod(0.005, 0.085, hx + 0.050, 1.640, -0.088), dark, "metal", "head"); add(ball(0.012, hx + 0.094, 1.640, -0.084), dark, "rubber", "head");
     } else if (H === "dome") { // round glass helmet on a ring
       add(new T.SphereGeometry(0.128, fine ? 26 : 9, fine ? 18 : 7).scale(1, 1.05, 0.92).translate(hx, 1.722, 0), team, "glass", "head"); add(hoop(0.104, 0.017, 28).rotateX(Math.PI / 2).translate(hx - 0.004, 1.612, 0), plate, "plate", "head");
@@ -187,12 +196,12 @@ const FigureKit = (() => {
     // ---- what they carry on their back
     const B = o.back, off = o.body === "jacket" ? -0.02 : o.body === "poncho" ? -0.045 : 0, cape = p => { const a = ease(p.y, 1.02, 1.34); return [["tail", a], ["tail2", 1 - a]]; };
     if (B === "pack") { add(block(0.125, 0.33, 0.27, -0.215 + off, 1.30, 0, 0.035), second, "cloth", "chest"); add(block(0.03, 0.17, 0.20, -0.285 + off, 1.25, 0, 0.012), cloth, "cloth", "chest"); add(block(0.012, 0.025, 0.16, -0.302 + off, 1.36, 0, 0.004), team, "light", "chest"); for (const z of [-0.155, 0.155]) add(block(0.09, 0.14, 0.05, -0.215 + off, 1.22, z, 0.015), cloth, "cloth", "chest"); }
-    else if (B === "fins") for (const z of [-1, 1]) { const fin = (l, y, tilt, yaw) => add(block(l, 0.016, 0.085, -l / 2, 0, 0, 0.007, 0).rotateZ(tilt).rotateY(z * yaw).translate(-0.14 + off, y, z * 0.085), team, "paint", "chest"); fin(0.40, 1.42, -0.62, 0.42); fin(0.31, 1.34, -0.32, 0.50); fin(0.22, 1.27, -0.04, 0.55); add(can(0.030, 0.038, 0.16, 12).rotateZ(0.35).translate(-0.185 + off, 1.33, z * 0.075), steel, "metal", "chest"); }
+    else if (B === "fins") for (const z of [-1, 1]) { const fin = (l, y, tilt, yaw) => add(block(l, 0.016, 0.085, -l / 2, 0, 0, 0.007, 0).rotateZ(tilt).rotateY(z * yaw).translate(-0.14 + off, y, z * 0.085), detail, "paint", "chest"); fin(0.40, 1.42, -0.62, 0.42); fin(0.31, 1.34, -0.32, 0.50); fin(0.22, 1.27, -0.04, 0.55); add(can(0.030, 0.038, 0.16, 12).rotateZ(0.35).translate(-0.185 + off, 1.33, z * 0.075), steel, "metal", "chest"); }
     else if (B === "tanks") for (const z of [-0.068, 0.068]) { add(new T.CapsuleGeometry(0.056, 0.20, fine ? 5 : 2, fine ? 14 : 6).translate(-0.205 + off, 1.29, z), plate, "metal", "chest"); add(hoop(0.058, 0.007, 16).rotateX(Math.PI / 2).translate(-0.205 + off, 1.34, z), team, "light", "chest"); add(can(0.016, 0.02, 0.05, 10).translate(-0.205 + off, 1.47, z), steel, "metal", "chest"); add(block(0.03, 0.05, 0.16, -0.17 + off, 1.24, 0, 0.01), dark, "rubber", "chest"); }
     else if (B === "shield") { add(can(0.25, 0.25, 0.030, 6).rotateX(Math.PI / 2).rotateY(Math.PI / 2).scale(1, 1.22, 0.90).translate(-0.215 + off, 1.25, 0), plate, "plate", "chest"); add(can(0.19, 0.19, 0.040, 6).rotateX(Math.PI / 2).rotateY(Math.PI / 2).scale(1, 1.22, 0.90).translate(-0.215 + off, 1.25, 0), second, "plate", "chest"); add(new T.TorusGeometry(0.150, 0.009, 6, 6).rotateY(Math.PI / 2).rotateX(Math.PI / 6).scale(1, 1.22, 0.90).translate(-0.237 + off, 1.25, 0), team, "light", "chest"); }
     else if (B === "roll") { add(can(0.072, 0.072, 0.36, 14).rotateX(Math.PI / 2).translate(-0.205 + off, 1.13, 0), second, "cloth", "spine"); for (const z of [-0.11, 0.11]) add(hoop(0.074, 0.010, 16).translate(-0.205 + off, 1.13, z), dark, "rubber", "spine"); add(block(0.10, 0.18, 0.20, -0.195 + off, 1.32, 0, 0.03), cloth, "cloth", "chest"); add(block(0.012, 0.05, 0.05, -0.250 + off, 1.34, 0, 0.005), team, "light", "chest"); }
     else if (B === "dish") { add(block(0.105, 0.27, 0.23, -0.205 + off, 1.29, 0, 0.03), second, "cloth", "chest"); add(can(0.004, 0.007, 0.58, 6).rotateZ(0.10).translate(-0.235 + off, 1.70, 0.095), dark, "metal", "chest"); add(ball(0.016, -0.264 + off, 1.99, 0.095), team, "light", "chest"); add(new T.SphereGeometry(0.12, fine ? 20 : 8, fine ? 7 : 3, 0, Math.PI * 2, 0, 0.95).rotateX(Math.PI).rotateZ(-0.75).translate(-0.165 + off, 1.57, -0.12), plate, "plate", "chest"); add(ball(0.013, -0.165 + off, 1.572, -0.12), team, "light", "chest"); }
-    else { add(loft([[0.006, 1.475, 0, 0.098, 0.104], [0.012, 1.515, 0, 0.110, 0.116], [0.01, 1.555, 0, 0.088, 0.092], [0.008, 1.565, 0, 0.066, 0.068]], 22, true), team, "cloth", "neck"); for (const [z, l] of [[-0.05, 0.62], [0.045, 0.50]]) add(loft([[-0.115 + off, 1.50, z, 0.012, 0.042, 3], [-0.150 + off, 1.36, z, 0.010, 0.050, 3], [-0.165 + off, 1.50 - l * 0.6, z, 0.008, 0.052, 3], [-0.170 + off, 1.50 - l, z, 0.006, 0.046, 3]], 10), team, "cloth", null, cape); }
+    else { add(loft([[0.006, 1.475, 0, 0.098, 0.104], [0.012, 1.515, 0, 0.110, 0.116], [0.01, 1.555, 0, 0.088, 0.092], [0.008, 1.565, 0, 0.066, 0.068]], 22, true), detail, "cloth", "neck"); for (const [z, l] of [[-0.05, 0.62], [0.045, 0.50]]) add(loft([[-0.115 + off, 1.50, z, 0.012, 0.042, 3], [-0.150 + off, 1.36, z, 0.010, 0.050, 3], [-0.165 + off, 1.50 - l * 0.6, z, 0.008, 0.052, 3], [-0.170 + off, 1.50 - l, z, 0.006, 0.046, 3]], 10), detail, "cloth", null, cape); }
     return done();
   }
 
@@ -202,7 +211,7 @@ const FigureKit = (() => {
     pistol: { grip: [-0.045, -0.060, 0.004], front: [-0.030, -0.070, -0.030], muzzle: 0.19, out: 0.12 }, smg: { grip: [-0.075, -0.075, 0], front: [0.150, -0.040, -0.004], muzzle: 0.37, out: 0 }, shotgun: { grip: [-0.095, -0.065, 0], front: [0.205, -0.045, -0.004], muzzle: 0.53, out: 0 },
     rifle: { grip: [-0.075, -0.075, 0], front: [0.215, -0.030, -0.004], muzzle: 0.56, out: 0 }, sniper: { grip: [-0.085, -0.075, 0], front: [0.230, -0.035, -0.004], muzzle: 0.86, out: 0 }, heavy: { grip: [-0.085, -0.080, 0], front: [0.190, -0.075, -0.004], muzzle: 0.62, out: -0.02 } };
   function buildGun(type, team, fine) {
-    const { add, block, rod, done, dark, rubber, steel } = maker(team, 0, fine), g = (shape, color, kind) => add(shape, color, kind, "gun"), body = 0x23282e, light = 0x30373f;
+    const { add, block, rod, done, dark, rubber, steel } = maker(team, [], fine), g = (shape, color, kind) => add(shape, color, kind, "gun"), body = 0x23282e, light = 0x30373f;
     const grip = (x = -0.070, y = -0.068) => { g(block(0.034, 0.092, 0.028, x, y, 0, 0.010, -0.32), rubber, "rubber"); g(block(0.056, 0.007, 0.010, x + 0.05, y + 0.018, 0, 0.003), steel, "metal"); };
     const stock = (from, to, y = -0.008) => { g(rod(0.014, Math.abs(to - from) * 0.55, from - (from - to) * 0.25, 0.006, 0), steel, "metal"); g(block(Math.abs(to - from) * 0.55, 0.078, 0.032, to + (from - to) * 0.27, y, 0, 0.012), 0x2a3037, "plate"); g(block(0.018, 0.104, 0.036, to, y - 0.006, 0, 0.007), rubber, "rubber"); };
     const sight = (x, big = 1) => { g(block(0.090 * big, 0.012, 0.026, x, 0.063, 0, 0.003), dark, "metal"); g(rod(0.021 * big ** 0.4, 0.085 * big, x, 0.092, 0, 0.021 * big ** 0.4, 14), body, "plate"); g(rod(0.017, 0.004, x + 0.044 * big, 0.092, 0, 0.017, 14), team, "light"); if (big > 1) for (const e of [-1, 1]) g(rod(0.029, 0.05, x + e * 0.052 * big, 0.092, 0, 0.029, 14), body, "plate"); };
@@ -258,7 +267,7 @@ const FigureKit = (() => {
     const wear = outfit(who.agent, who.role, who.name);
     const bones = BONES.map(() => new T.Bone()), b = Object.fromEntries(BONES.map((d, i) => [d[0], bones[i]]));
     BONES.forEach(([name, parent], i) => { bones[i].position.copy(rest[name]); if (parent) { bones[i].position.sub(rest[parent]); b[parent].add(bones[i]); } });
-    const mesh = new T.SkinnedMesh(kept(`${wear.key} ${color} 0`, () => build(wear, color, 0)), material()), root = new T.Group(), sway = new T.Group();
+    const mesh = new T.SkinnedMesh(kept(`${wear.key} ${color} 0`, () => build(wear, color, 0)), material()), root = new T.Group();
     mesh.material.userData.edge.value.set(color);
     mesh.add(b.hips);
     mesh.updateMatrixWorld(true);
@@ -268,9 +277,8 @@ const FigureKit = (() => {
     gun.castShadow = gun.receiveShadow = true;
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.frustumCulled = false;
-    sway.add(mesh);
-    root.add(sway);
-    const f = { root, sway, mesh, gun, b, wear, color, fine: false, holds: "", phase: Math.random() * 6, speed: 0, aim: 0, run: 0, lean: 0, breath: Math.random() * 6, turn: 0, scale: wear.size === 2 ? 1.05 : 1 };
+    root.add(mesh);
+    const f = { root, mesh, gun, b, wear, color, fine: false, holds: "", phase: Math.random() * 6, speed: 0, aim: 0, run: 0, lean: 0, breath: Math.random() * 6, turn: 0, scale: wear.size === 2 ? 1.05 : 1 };
     hold(f, who.gun);
     pose(f, 0, {});
     return f;
@@ -309,7 +317,8 @@ const FigureKit = (() => {
   }
   const hand = V();
   /* s: speed in metres a second, aim 0 to 1, shot / cast / dead = seconds since (or undefined),
-     push = which way the hit came from, in the figure's own directions */
+     push = which way the hit came from, in the figure's own directions, force = how hard it hits, seed = makes every
+     fall its own, ground = answers how high the floor is and how far the walls are */
   function pose(f, dt, s) {
     const b = f.b, ease = 1 - Math.exp(-dt * 9), dead = s.dead;
     f.speed = mix(f.speed, s.speed || 0, dt ? ease : 1);
@@ -349,22 +358,52 @@ const FigureKit = (() => {
     b.tail.rotation.set(Math.sin(f.breath * 2.3) * 0.05, 0, -0.06 - run * 0.95 + Math.sin(p * 2 + 1) * 0.07 * going); b.tail2.rotation.set(Math.sin(f.breath * 2.9 + 1) * 0.08, 0, -run * 0.32 + Math.sin(p * 2) * 0.14 * going + Math.sin(f.breath * 1.9) * 0.04);
     b.orbit.rotation.set(Math.sin(f.breath) * 0.08, f.breath * 0.9, 0);
 
-    if (dead !== undefined) { // knees give way, then the body falls away from the shot
-      const drop = soft(dead / 0.34), fall = limit((dead - 0.12) / 0.62), land = fall < 1 ? fall * fall : 1 - Math.exp(-(dead - 0.74) * 9) * Math.sin((dead - 0.74) * 22) * 0.05, back = s.push === undefined ? 0 : s.push;
-      f.sway.rotation.set(0, back, 0); f.mesh.rotation.set(0, -back, 0);
-      m1.makeRotationZ(land * 1.50); q1.setFromRotationMatrix(m1); q2.setFromAxisAngle(V(0, 1, 0), back);
-      f.sway.quaternion.copy(q2).multiply(q1); f.mesh.quaternion.setFromAxisAngle(V(0, 1, 0), -back);
-      f.sway.position.y = land * 0.14;
-      b.hips.position.y = mix(b.hips.position.y, 0.80, drop * (1 - land * 0.75));
-      leg(f, "L", mix(0.10, 0.16, drop), -mix(0.80, 0.63 + land * 0.10, drop), drop * 0.3); leg(f, "R", mix(-0.12, 0.02, drop), -mix(0.80, 0.52 + land * 0.24, drop), drop * 0.4);
-      b.spine.rotation.z = drop * 0.16; b.chest.rotation.set(0.12 * drop, 0.2 * drop, drop * 0.18); b.head.rotation.set(0.22 * land, 0.35 * land, mix(0, 0.28, land));
-      arm(f, "L", hand.set(mix(0.30, 0.02, land), mix(0.10, 0.20, land), mix(-0.14, -0.60, land)), -1); arm(f, "R", hand.set(mix(0.24, -0.06, land), mix(0.02, 0.06, land), mix(0.10, 0.62, land)), 1);
-      b.gun.position.set(mix(0.30, -0.10, land), mix(0.10, -0.12, land), mix(0.09, 0.62, land)); b.gun.quaternion.setFromAxisAngle(v1.set(0, 0, 1), 1.35 * land).multiply(q1.setFromAxisAngle(v2.set(1, 0, 0), 1.45 * land));
-    } else { f.sway.rotation.set(0, 0, 0); f.sway.position.y = 0; f.mesh.rotation.set(0, 0, 0); }
-    f.mesh.material.userData.gone.value = dead > 2.0 ? limit((dead - 2.0) / 1.3) * 1.05 : 0;
-    f.mesh.visible = !(dead > 3.35);
+    if (dead === undefined) f.rag = null; else if (dead < GONE[1] || f.rag) fall(f, s); // from the shot on, physics moves the body
+    f.mesh.material.userData.gone.value = dead > GONE[0] ? limit((dead - GONE[0]) / (GONE[1] - GONE[0])) * 1.05 : 0;
+    f.mesh.visible = !(dead > GONE[1]);
+  }
+
+  // ---- falling: ragdoll.js moves the points, and the bones follow them
+  const GONE = [3.0, 4.3]; // when a body starts to vanish, and when it is gone
+  const DEPTH = { pack: 0.27, fins: 0.21, tanks: 0.24, shield: 0.25, roll: 0.25, dish: 0.28, scarf: 0.18 }, NOWHERE = { way: Math.PI, force: 0.7 };
+  const inv = new T.Matrix4(), qH = new T.Quaternion(), qS = new T.Quaternion(), qC = new T.Quaternion(), qA = new T.Quaternion(), qB = new T.Quaternion(), qT = new T.Quaternion(), UP = V(0, 1, 0), toe = V(0.17, -0.06, 0).normalize();
+  function limp(f, s) { // takes over from the pose at the moment of the shot
+    f.mesh.updateWorldMatrix(true, true); inv.copy(f.mesh.matrixWorld).invert();
+    const ends = [-0.05 - (f.grip.muzzle > 0.3 ? 0.24 : 0), f.grip.muzzle], at = [];
+    for (const [name, bone, x, y, z] of Ragdoll.POINTS) { v1.set(x, y, z).sub(rest[bone]); if (bone === "gun") v1.set(ends[name === "gunF" ? 1 : 0], 0, 0); at.push(...f.b[bone].localToWorld(v1).applyMatrix4(inv).toArray()); }
+    const hit = s.push === undefined ? NOWHERE : { way: s.push + Math.PI, force: s.force || 2.4 }, turn = f.b.gun.getWorldQuaternion(new T.Quaternion()).premultiply(f.mesh.getWorldQuaternion(q1).invert());
+    f.rag = Ragdoll.start(at, { ...hit, seed: s.seed || 1, speed: Math.min(2.4, f.speed * 0.45), depth: DEPTH[f.wear.back], gun: ends[1] - ends[0], turn }, s.ground || (() => [0, 9]));
+    f.rag.back = -ends[0];
+  }
+  const face = (out, up, right) => { // a turn from two directions: up, and roughly right
+    v1.copy(up).normalize(); v2.copy(right).addScaledVector(v1, -right.dot(v1)).normalize(); v3.crossVectors(v1, v2);
+    return out.setFromRotationMatrix(m1.makeBasis(v3, v1, v2));
+  };
+  const swing = (out, from, dir, way) => out.setFromUnitVectors(v1.copy(from).applyQuaternion(way), v2.copy(dir).normalize()).multiply(way); // turns a bone the shortest way
+  function fall(f, s) {
+    if (!f.rag) limp(f, s);
+    if (!f.rag.seek(s.dead)) { const back = f.rag.back; f.rag = f.rag.again(); f.rag.back = back; f.rag.seek(s.dead); } // somebody went back in time
+    const b = f.b, q = f.rag.points, at_ = n => V().fromArray(q, Ragdoll.P[n] * 3), way = (a, c) => at_(c).sub(at_(a)), hips = at_("hipL").add(at_("hipR")).multiplyScalar(0.5), top = at_("shL").add(at_("shR")).multiplyScalar(0.5);
+    const up = top.clone().sub(hips);
+    face(qH, up, way("hipL", "hipR")); face(qC, up, way("shL", "shR")); qS.copy(qH).slerp(qC, 0.5);
+    b.hips.position.copy(hips).add(v1.set(0, 0.03, 0).applyQuaternion(qH)); b.hips.quaternion.copy(qH);
+    b.spine.quaternion.copy(qH).invert().multiply(qS); b.chest.quaternion.copy(qS).invert().multiply(qC);
+    const chest = b.hips.position.clone().add(v1.copy(b.spine.position).applyQuaternion(qH)).add(v1.copy(b.chest.position).applyQuaternion(qS));
+    swing(qA, UP, at_("head").sub(chest).sub(v1.set(0, 0.24, 0).applyQuaternion(qC)), qC); // the neck and the head share the turn
+    b.neck.quaternion.identity().slerp(q1.copy(qC).invert().multiply(qA), 0.5); b.head.quaternion.copy(b.neck.quaternion); b.head.position.y = 0.05;
+    for (const L of ["L", "R"]) {
+      swing(qA, down, way("sh" + L, "el" + L), qC); b["arm" + L].quaternion.copy(qC).invert().multiply(qA);
+      swing(qB, down, way("el" + L, "ha" + L), qA); b["fore" + L].quaternion.copy(qA).invert().multiply(qB);
+      b["hand" + L].rotation.set(0, 0, 0.25);
+      swing(qA, down, way("hip" + L, "kn" + L), qH); b["leg" + L].quaternion.copy(qH).invert().multiply(qA);
+      swing(qB, down, way("kn" + L, "ft" + L), qA); b["shin" + L].quaternion.copy(qA).invert().multiply(qB);
+      swing(qT, toe, way("ft" + L, "to" + L), qB); b["foot" + L].quaternion.copy(qB).invert().multiply(qT);
+    }
+    qC.invert();
+    b.gun.position.copy(at_("gunB")).add(v1.set(f.rag.back, 0, 0).applyQuaternion(f.rag.gunTurn)).sub(chest).applyQuaternion(qC); b.gun.quaternion.copy(qC).multiply(f.rag.gunTurn);
+    b.tail.rotation.set(0, 0, 0); b.tail2.rotation.set(0, 0, 0);
   }
   const muzzle = (f, out) => f.b.gun.localToWorld(out.set(f.grip.muzzle, 0.014, 0));
   function dispose(f) { f.mesh.material.dispose(); f.mesh.skeleton.dispose(); f.root.removeFromParent(); }
-  return { create, pose, dispose, muzzle, hold, detail, casts, outfit, OUTFITS, clock: clock_ };
+  return { create, pose, dispose, muzzle, hold, detail, casts, outfit, OUTFITS, clock: clock_, DEAD: GONE[1] };
 })();

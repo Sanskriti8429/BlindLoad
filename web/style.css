@@ -323,6 +323,13 @@ dialog .go { margin-top: 12px; }
 #drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 #drop b { font: 700 38px/1.1 var(--head); }
 #drop span { color: var(--quiet); }
+#reading .bar { height: 14px; margin: 18px 0 22px; background: rgba(111, 200, 255, .14); }
+#reading .bar i { display: block; width: 0; height: 100%; background: var(--sky); }
+#reading-text, #choose-why { font-size: 20px; min-height: 30px; }
+#parts { margin-bottom: 10px; }
+#found { margin: 12px 0 0; padding-left: 11px; border-left: 3px solid var(--sky); }
+#found img { display: block; height: 42px; margin-bottom: 8px; }
+#moments li.here { color: var(--amber); }
 .path { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin: 30px 0 0; padding: 0; list-style: none; counter-reset: p; color: var(--quiet); }
 .path li { counter-increment: p; border-top: 2px solid var(--line); padding-top: 12px; }
 .path b { display: block; font: 700 23px/1.2 var(--head); color: var(--text); }
@@ -392,7 +399,7 @@ kbd { font: 700 14px/1 var(--head); padding: 3px 7px; margin-left: 6px; backgrou
 #pips i { position: absolute; width: 3px; height: 9px; background: var(--coral); } #pips i.spike { background: var(--amber); }
 .clock { display: grid; gap: 4px; justify-items: center; } #now { font: 700 28px/1 var(--head); }
 .clock button { min-height: 28px; padding: 0 12px; }
-@media (max-width: 900px) { #feed { position: static; width: auto; max-height: 220px; padding: 8px 12px; } #deck { grid-template-columns: 1fr auto; } #deck .line { grid-column: 1 / -1; order: 1; } #floor-hint { right: 12px; bottom: 10px; } header nav { flex-wrap: wrap; } header nav a, header nav summary { padding-left: 7px; padding-right: 7px; } #sight { bottom: 10px; } #banner b { font-size: 24px; white-space: normal; } }
+@media (max-width: 900px) { #banner { bottom: 14px; } #banner b { font-size: 24px; } #banner span { font-size: 14px; } #feed { position: static; width: auto; max-height: 220px; padding: 8px 12px; } #deck { grid-template-columns: 1fr auto; } #deck .line { grid-column: 1 / -1; order: 1; } #floor-hint { right: 12px; bottom: 10px; } header nav { flex-wrap: wrap; } header nav a, header nav summary { padding-left: 7px; padding-right: 7px; } #sight { bottom: 10px; } #banner b { font-size: 24px; white-space: normal; } }
 #empty { padding: 170px 24px 32px; max-width: 760px; }
 pre { background: var(--solid); border: 1px solid var(--line); padding: 12px; overflow-x: auto; }
 @media (min-width: 901px) {

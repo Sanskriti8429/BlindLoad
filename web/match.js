@@ -99,7 +99,6 @@ function noises(a, b) { // the sounds of what happened between two moments
   for (const k of round.kills) {
     const mine = cut?.kill === k, volume = cut ? mine ? 1 : 0.4 : 0.55, there = { pan: pan(k.x2, k.y2, k.z2), volume, slow: !!cut };
     if (passed(k.t)) { Sound.play("shot", { gun: k.gun, pan: pan(k.x, k.y, k.z), volume, slow: !!cut }); Sound.play("hit", there, cut ? 0.16 : 0.05); }
-    if (mine && passed(k.t + 0.62)) Sound.play("fall", there);
   }
   if (!cut) for (const e of round.events) if (passed(e.t) && ["plant", "defuse", "explode"].includes(e.kind)) Sound.play(e.kind);
 }
@@ -182,6 +181,7 @@ async function start() {
   }
   startMap(draw, () => {});
   world?.onFloor(sight);
+  world?.onFall(id => { if (cut?.kill.victim === id) Sound.play("fall", { pan: 0, volume: 1, slow: true }); }); // when the body really meets the floor
   Sound.addButton();
   $("change").onclick = () => { endCut(); pick(); };
   $("run").onclick = () => { if (!round) return; if (cut) { playing = !cut.resume; endCut(); Sound.hush(); } closeSight(); if (t >= round.length) t = 0; playing = !playing; draw(); run(); };

@@ -152,7 +152,7 @@ function createWorld(stage) {
       if (p.agent) tag.append(Object.assign(document.createElement("small"), { textContent: p.agent }));
       labels.append(tag);
       stageGroup.add(f.root, ring, under);
-      return [p.id, { f, ring, under, tag, color: new T.Color(p.color), at: new T.Vector3(), way: null, s: {} }];
+      return [p.id, { id: p.id, f, ring, under, tag, color: new T.Color(p.color), at: new T.Vector3(), way: null, s: {} }];
     }));
   }
   /* list: [{ id, x, y, way: angle or null, speed, aim, shot, cast, dead, hit }], times in seconds since, hit = the angle the shot travelled
@@ -167,12 +167,24 @@ function createWorld(stage) {
       a.at.copy(to);
       if (jump) a.way = a.turn ?? 0;
       if (p.gun) FigureKit.hold(a.f, p.gun);
-      a.s = { speed: p.speed, aim: p.aim, shot: p.shot, cast: p.cast, dead: p.dead, push: p.hit === undefined ? 0 : p.hit - a.way - Math.PI };
+      a.s = { speed: p.speed, aim: p.aim, shot: p.shot, cast: p.cast, dead: p.dead, push: p.hit === undefined ? undefined : p.hit - a.way - Math.PI, force: p.force, seed: p.seed };
       a.tag.classList.toggle("down", p.dead !== undefined);
       a.ring.visible = p.dead === undefined;
     }
     wake();
   }
+  function groundFor(a) { // the floor and the walls around somebody, in that figure's own directions and size
+    const { x, y, z } = a.at, k = size * a.f.scale, c = Math.cos(a.way), n = Math.sin(a.way);
+    return (px, py, pz) => { const X = x + k * (px * c + pz * n), Z = z + k * (pz * c - px * n); return arena ? [(arena.heightAt(X, Z, y + py * k) - y) / k, arena.room(X, Z) / k] : [0, 9]; };
+  }
+  const grit = new T.Color(0.42, 0.38, 0.32), hips = new T.Vector3();
+  function thud(a, land) { // the body meets the floor
+    const at = a.f.mesh.localToWorld(new T.Vector3(land.x, land.y + 0.04, land.z));
+    burst(at, 26, grit, 0.9 * size, 0.06 * size, 0.7);
+    if (filming) filming.shake = 1;
+    fellDown?.(a.id);
+  }
+  let fellDown = null;
   function animate(dt) {
     size = filming ? 1.12 : 1.5 + (FIGURE - 1.5) * Math.max(0, Math.min(1, (camera.position.distanceTo(controls.target) - 22) / 55));
     for (const a of cast.values()) {
@@ -187,7 +199,11 @@ function createWorld(stage) {
       FigureKit.detail(a.f, close);
       if (a.f.mesh.castShadow !== !!filming) { FigureKit.casts(a.f, !!filming); a.under.visible = !filming; }
       if (!filming) { a.under.position.set(a.at.x - sky.sun.x * size * 0.55, a.at.y + 0.07, a.at.z - sky.sun.z * size * 0.55); a.under.rotation.y = Math.atan2(-sky.sun.z, sky.sun.x); a.under.scale.set(size * 2.3, 1, size * 1.15); }
+      if (a.s.dead !== undefined && !a.f.rag) a.s.ground = groundFor(a);
+      const fell = a.f.rag?.t;
       FigureKit.pose(a.f, dt * rate, { ...a.s, real: dt });
+      const land = a.f.rag?.land;
+      if (land && fell > 0 && fell < land.t && a.f.rag.t < land.t + 0.3) thud(a, land);
     }
     for (const f of standing) { f.root.scale.setScalar(FIGURE); FigureKit.pose(f, dt, { aim: f.watching ? 1 : 0 }); }
     if (filming) renderer.shadowMap.needsUpdate = true;
@@ -334,10 +350,12 @@ function createWorld(stage) {
     }
     const turn = filming.side + Math.sign(filming.side) * Math.max(0, u - 0.4) * 0.30, away = around(turn), step = Math.max(1.6, roomy(b, away, 4.3)), eye1 = b.clone().addScaledVector(away, step);
     eye1.y += 1.5 + (step < 3 ? (3 - step) * 0.7 : 0);
-    const look1 = b.clone(); look1.y += 1.0 - 0.45 * smooth((u - 0.3) / 0.8);
+    const look1 = b.clone(), body = cast.get(kill.victim)?.f; look1.y += 1.0;
+    if (body?.rag && u > 0) look1.lerp(hips.fromArray(body.rag.points, 0).applyMatrix4(body.mesh.matrixWorld).setY(hips.y + 0.35), smooth(u / 0.9)); // keeps the falling body in the picture
     const e = calm ? (u > 0.1 ? 1 : 0) : smooth((u + 0.02) / Math.min(0.62, 0.34 + far * 0.009)), over = clear ? 0.4 : 5.5;
     filming.at.lerpVectors(eye0, eye1, e); filming.at.y += Math.sin(e * Math.PI) * over;
     filming.to.lerpVectors(look0, look1, smooth((u + 0.10) / 0.5));
+    if (filming.shake > 0.02 && !calm) { filming.at.y += Math.sin(u * 70) * 0.022 * filming.shake; filming.shake *= 0.86; }
     if (u > 0 && u < 0.25 && !calm) filming.at.addScaledVector(right, Math.sin(u * 90) * 0.035 * (1 - u * 4));
     wake();
   }
@@ -734,7 +752,7 @@ function createWorld(stage) {
   if (!arena) requestAnimationFrame(() => setTimeout(() => { if (!arena) { setCamera({ target: new T.Vector3(0, 0, 0), radius: 60, polar: 1.50, angle: 0.62 }); stage.classList.remove("arriving"); wake(); } }));
 
   return {
-    canvas, show, update, places, actors, moveActors, spark, spike, film, endFilm, blind, clearBlind, onFloor, across: (x, y, z) => { const p = place(x, y, 1, z).project(camera); return p.z > 1 ? 0 : Math.max(-1, Math.min(1, p.x)); }, // where on the screen something is, from left to right
+    canvas, show, update, places, actors, moveActors, onFall: f => { fellDown = f; }, spark, spike, film, endFilm, blind, clearBlind, onFloor, across: (x, y, z) => { const p = place(x, y, 1, z).project(camera); return p.z > 1 ? 0 : Math.max(-1, Math.min(1, p.x)); }, // where on the screen something is, from left to right
     clearLine: (x, y, x2, y2) => arena?.sees(y / 100, -x / 100, y2 / 100, -x2 / 100) || false,
     ground: buildGround, place, setCamera, box: () => box,
     direct: fn => { showreel = fn; if (fn) flight = null; wake(); }, // hands the camera to a page's own animation

@@ -17,14 +17,16 @@
 <main id="main" class="replay">
   <section id="add">
     <h1 class="ask">Learn from your own match</h1>
-    <p>Add a screen recording of one of your games. It stays on this computer and is never uploaded.</p>
-    <label id="drop"><input id="file" type="file" accept="video/*,.mkv"><b>Drop your recording here</b><span>or click to choose a video (MP4 or WebM works best)</span></label>
+    <p>Record a match in VALORANT's replay viewer and add it here. BlindLoad finds your kills and deaths by itself. The video stays on this computer and is never uploaded.</p>
+    <label id="drop"><input id="file" type="file" accept="video/*,.mkv" multiple><b>Drop your recordings here</b><span>or click to choose. Clips of the same match can be added together (MP4 works best)</span></label>
     <p id="add-problem" role="alert"></p>
-    <ol class="path"><li><b>Pick the map</b>One click.</li><li><b>Mark your fights</b>Press D when you die and K when you get a kill, then click where you were.</li><li><b>See what to fix</b>Your habits, compared with how pros do in the same places.</li></ol>
+    <ol class="path"><li><b>Record the replay</b>Open the match in VALORANT's replay viewer, follow yourself, and record the screen in 1080p with Windows + Alt + R.</li><li><b>Add it here</b>The app reads the map, your side, and where you were at each kill and death.</li><li><b>See what to fix</b>Your habits, compared with how pros do in the same places.</li></ol>
   </section>
-  <section id="choose" hidden><h1 class="ask">Which map is it?</h1><div id="tiles"></div></section>
+  <section id="reading" hidden><h1 class="ask">Reading your recording</h1><p id="reading-text" aria-live="polite"></p><div class="bar"><i id="reading-bar"></i></div><button id="by-hand" type="button">Stop and mark my fights by hand</button></section>
+  <section id="choose" hidden><h1 class="ask">Which map is it?</h1><p id="choose-why"></p><div id="tiles"></div></section>
   <section id="work" hidden>
     <div class="film">
+      <div id="parts" class="switch" role="group" aria-label="Recording" hidden></div>
       <video id="video" controls playsinline preload="metadata"></video>
       <div class="keys">
         <div class="switch" role="group" aria-label="Your side"><button id="def" type="button" aria-pressed="true">I'm defending</button><button id="att" type="button" aria-pressed="false">I'm attacking</button></div>
@@ -36,6 +38,7 @@
     </div>
     <div class="side">
       <div class="mini"><canvas id="canvas" role="img" aria-label="Map. Click where you were."></canvas></div>
+      <p id="found" hidden></p>
       <div class="side-head"><h2 id="count"></h2><button id="undo" type="button">Undo</button><button id="insights" class="go" type="button">See what to fix</button></div>
       <ul id="moments"></ul>
       <div id="report" hidden></div>
@@ -49,6 +52,7 @@
   <pre>python core/parse_match.py --find "VCT Americas - Kickoff 2025" --limit 22</pre>
 </section>
 <script src="/common.js"></script>
+<script src="/reader.js"></script>
 <script src="/replay.js"></script>
 </body>
 </html>

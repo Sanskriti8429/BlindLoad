@@ -77,7 +77,13 @@ The 40% line is our own choice. Prices were checked for patch 13.11. The advice 
 ## My replay
 
 - The recording is opened by the browser on the player's own computer. Only the marked moments go to the local app. Nothing is sent to the internet.
-- The player marks each kill and death and clicks where they were. BlindLoad does not read the video by itself.
+- **Reading a recording.** BlindLoad reads recordings of VALORANT's replay viewer, in the browser. Every 1.5 seconds it looks at five small parts of the picture:
+  - the card with the watched player's name, which is compared as a shape with the names in the kill feed to find that player's kills and deaths;
+  - the minimap, whose outline is laid over the floors we worked out from match data, in all four directions. The best overlap tells which map it is and turns a spot on the minimap into a place on our map;
+  - the watched player's yellow ring on the minimap, just before each kill or death;
+  - the spike's sign under the team that carries it, which shows who attacks.
+- **Tested on** four recordings of one Ascent match (about 3 minutes, 1080p). All 11 kills in the feed were found, and both deaths of the watched player. One of them happened before its clip began, so its place was left open. To test kills, we put another player's name on the card: the 2 kills and 1 death of that player were found. At low-quality 720p the death was found, but not its place. Other maps are not tested yet.
+- No pictures from the game are stored in BlindLoad. The player can remove a wrong moment, add a missing one, or mark everything by hand, for example in recordings made while playing.
 - Deaths within 8 metres of each other on the same side count as one habit.
 - "Pros won" counts professional kills and deaths within 6 metres of the same place, on the same map and side. At least 8 are needed.
 - It is for learning after a match. It does not run during a game.
@@ -120,7 +126,9 @@ From that:
 
 **What can be wrong.** Ropes, doors that open and close, and thin objects aren't shown. Changes to a map between patches are mixed together. Edges are smoother where few people walked, mostly around the starting areas. Maps with fewer matches (Abyss, Breeze, Corrode, Fracture) are less exact than Haven or Lotus. A map without enough data uses a simple shape without boxes or stairs.
 
-**Figures.** Every agent always wears the same outfit, so viewers can tell players apart. The outfits are our own inventions and don't copy the game's characters. Players hold the kind of weapon the data says they had: the largest one they carried, or the one they fired in a kill. From far away they are drawn at three times life size so they can be seen.
+**Figures.** Every agent always wears the same outfit, so viewers can tell players apart. The outfits are our own inventions and don't copy the game's characters; only their colors are picked to match the agent. What glows on a figure has the color of its side. Players hold the kind of weapon the data says they had: the largest one they carried, or the one they fired in a kill. From far away they are drawn at three times life size so they can be seen.
+
+**Falls.** When a player dies, physics moves the body: joints, gravity, the floor and the walls. The data gives the place, the time, the direction of the shot and the weapon. It doesn't say where the body was hit or how it fell, so the fall itself is only there for the picture. The same kill always falls the same way.
 
 **Picture.** Light is calculated in high dynamic range and fitted to a normal screen. Surfaces, clouds and figures are computed by the app, and no picture files are used. On "Graphics: auto", the app lowers sharpness and soft shade when a computer can't keep up.
 
