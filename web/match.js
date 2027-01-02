@@ -26,13 +26,15 @@ async function open(g, n) {
   game = g;
   info = await res.json();
   $("menu").hidden = true;
-  $("versus").hidden = $("deck").hidden = $("feed").hidden = false;
+  $("versus").hidden = $("deck").hidden = false;
+  report = null; scope = "round";
   $("floor-hint").hidden = !world;
   $("who").textContent = `${g.teams[0].name} ${g.teams[0].won}, ${g.teams[1].name} ${g.teams[1].won} on ${title(g.map)}`;
   await setGround(info.floor, g.map);
   if (world && info.duels.length >= 30) info.fits = { n: info.duels.filter(d => world.clearLine(...d)).length, of: info.duels.length };
   world?.show({ spots: [], points: [], radius: 500, amount: () => 1 });
-  load(n || info.rounds[0].round);
+  await load(n || info.rounds[0].round);
+  loadReport();
 }
 async function load(n) {
   const mine = ++asked, res = await fetch("/api/round?" + new URLSearchParams({ game: game.id, round: n }));
@@ -43,12 +45,13 @@ async function load(n) {
   endCut();
   Sound.hush();
   closeSight();
+  clearFight();
   t = 0;
   playing = false;
   const who = Object.fromEntries(round.players.map(p => [p.id, p]));
   round.who = who;
   round.kills = round.kills.filter(k => who[k.killer] && who[k.victim]);
-  world?.actors(round.players.map(p => ({ id: p.id, name: p.name, agent: title(p.agent), role: p.role, gun: p.gun, color: COLOR[side(p)] })));
+  world?.actors(round.players.map(p => ({ id: p.id, name: p.name, agent: title(p.agent), role: p.role, gun: p.gun, health: !!round.hits?.length, color: COLOR[side(p)] })));
   $("rounds").replaceChildren(...info.rounds.map(r => {
     const b = document.createElement("button");
     b.type = "button";
@@ -59,21 +62,13 @@ async function load(n) {
     b.onclick = () => load(r.round);
     return b;
   }));
-  $("feed").replaceChildren(...round.kills.map(k => {
-    const b = document.createElement("button"), a = who[k.killer], v = who[k.victim];
-    b.type = "button";
-    make(b, "span", side(a), a.name);
-    make(b, "small", "", title(k.gun));
-    make(b, "span", side(v), v.name);
-    b.title = "Watch this kill again";
-    b.onclick = () => { playing = false; t = k.t; replay(k, false); };
-    return b;
-  }));
   $("seek").max = round.length;
   $("pips").replaceChildren();
   for (const [at, kind] of [...round.kills.map(k => [k.t, ""]), ...round.events.map(e => [e.t, "spike"])])
     make($("pips"), "i", kind).style.left = 100 * at / round.length + "%";
+  for (const c of round.casts) c.label = title(c.ability);
   world?.home();
+  loadFacts(n);
   draw();
 }
 
@@ -89,7 +84,7 @@ function draw() {
   $("seek").value = t;
   $("now").textContent = mmss(t);
   $("run").textContent = cut ? "Skip" : playing ? "Pause" : t >= round.length ? "Play again" : "Play";
-  [...$("feed").children].forEach((b, i) => b.classList.toggle("done", round.kills[i].t <= t));
+  followTime(time);
 }
 
 const between = (a, b) => { stageEvents(world, round, a, b, cut ? 2.6 : 1); noises(a, b); };
@@ -109,7 +104,7 @@ function tick(now) {
     const before = cut.t;
     cut.t += dt * REPLAY.pace(cut.t - cut.kill.t);
     between(before, cut.t);
-    if (cut.t > cut.kill.t + REPLAY.to) { const go = cut.resume; endCut(); if (go) playing = true; }
+    if (cut.t > cut.kill.t + REPLAY.to) { const go = cut.resume; endCut(); if (go) playing = true; else if (facts) study(fightNo); drawPane(); }
     draw();
   } else if (playing) {
     const before = t;
@@ -127,6 +122,7 @@ function run() { if (!moving) { moving = true; last = performance.now(); request
 function replay(kill, resume) { // the instant replay of one kill
   const a = round.who[kill.killer], v = round.who[kill.victim];
   closeSight();
+  clearFight();
   if (cut) Sound.hush();
   playing = false;
   cut = { kill, t: Math.max(0, kill.t + REPLAY.from), resume };
@@ -134,6 +130,9 @@ function replay(kill, resume) { // the instant replay of one kill
   $("banner").firstChild.textContent = `${a.name} (${title(a.agent)}) kills ${v.name} (${title(v.agent)})`;
   $("banner").lastChild.textContent = `${title(kill.gun)}, ${plural(kill.metres, "metre")}`;
   document.body.classList.add("cut");
+  const i = facts ? facts.fights.findIndex(f => round.kills[f.i] === kill) : -1;
+  if (i >= 0) fightNo = i;
+  drawPane();
   run();
 }
 function endCut() {
@@ -148,6 +147,7 @@ function sight(place) { // place: { x, y, z } in game units
   if (!round || cut) return;
   if (!place) { closeSight(); return; }
   playing = false;
+  clearFight();
   looking = true;
   const s = world.blind(place.x, place.y, place.z), share = percent(s.hidden, s.seen + s.hidden), box = $("sight");
   const died = info.duels.filter(d => Math.hypot(d[2] - place.x, d[3] - place.y) < 500);
@@ -184,8 +184,8 @@ async function start() {
   world?.onFall(id => { if (cut?.kill.victim === id) Sound.play("fall", { pan: 0, volume: 1, slow: true }); }); // when the body really meets the floor
   Sound.addButton();
   $("change").onclick = () => { endCut(); pick(); };
-  $("run").onclick = () => { if (!round) return; if (cut) { playing = !cut.resume; endCut(); Sound.hush(); } closeSight(); if (t >= round.length) t = 0; playing = !playing; draw(); run(); };
-  $("seek").oninput = () => { endCut(); Sound.hush(); t = Number($("seek").value); draw(); };
+  $("run").onclick = () => { if (!round) return; const was = !!cut; if (cut) { playing = !cut.resume; endCut(); Sound.hush(); drawPane(); } if (!playing || was) clearFight(true); closeSight(); if (t >= round.length) t = 0; playing = !playing; draw(); run(); };
+  $("seek").oninput = () => { const was = cut; endCut(); clearFight(true); if (was) drawPane(); Sound.hush(); t = Number($("seek").value); draw(); };
   $("speed").onclick = () => { speed = { 1: 2, 2: 4, 4: 1 }[speed]; $("speed").textContent = speed + "x"; };
   $("instant").onclick = () => { instant = !instant; $("instant").setAttribute("aria-pressed", instant); $("instant").textContent = `Instant replays ${instant ? "on" : "off"}`; };
   $("sight").querySelector("button").onclick = closeSight;
@@ -194,7 +194,7 @@ async function start() {
     if (!round || !$("menu").hidden || document.querySelector("dialog[open]") || e.target.closest("input, select, button")) return;
     if (e.key === " ") { e.preventDefault(); $("run").click(); }
     if (e.key.toLowerCase() === "m" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) Sound.toggle();
-    if (e.key === "Escape") { endCut(); Sound.hush(); closeSight(); world?.home(); draw(); }
+    if (e.key === "Escape") { endCut(); Sound.hush(); closeSight(); clearFight(); world?.home(); drawPane(); draw(); }
   });
   const wanted = games.find(g => g.id === given.get("game"));
   if (wanted) open(wanted, Number(given.get("round")) || undefined); else pick();

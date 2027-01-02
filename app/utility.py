@@ -7,6 +7,7 @@ import csv
 import math
 import re
 from collections import Counter, defaultdict
+from itertools import islice
 from pathlib import Path
 
 import numpy as np
@@ -79,6 +80,11 @@ def letter_sites(name, places):
         for p, letter in zip(sites, letters):
             p["text"] = f"{letter} site"
     return places
+
+
+def uses(text):
+    """"trapwire:2;cyber-cage:1" as a dictionary."""
+    return {name: int(n) for name, _, n in (part.rpartition(":") for part in (text or "").split(";") if part)}
 
 
 class MissingData(Exception):
@@ -199,7 +205,7 @@ class Store:
             self.rounds[self.key(r)] = {
                 "map": r["map"], "team": r["team_id"], "side": side_of(r["side"]), "buy": r["buy_type"],
                 "patch": r["patch"], "started": r.get("started_at", ""), "won": r["won"] == "1", "agents": set(), "players": set(),
-                "pairs": set(), "guns": {}, "comp": "",
+                "pairs": set(), "guns": {}, "kit": {}, "comp": "", "value": number(r.get("loadout_value")), "money": number(r.get("money_after_buy")), "win_type": r.get("win_type", ""),
                 "league": "gc" if "game changers" in r.get("event", "").lower() else "vct"}
         for r in tables["loadouts"]:
             info = self.rounds.get(self.key(r))
@@ -208,6 +214,8 @@ class Store:
                 info["players"].add(r["player"])
                 info["pairs"].add((r["player"], r["agent"]))
                 info["guns"][r["player_id"]] = (r["player"], r["agent"], r["weapons"].split(";"))
+                if "left" in r:  # armour, abilities when the round went live, and those never used
+                    info["kit"][r["player_id"]] = (number(r["armor"]) or 0, uses(r["abilities"]), uses(r["left"]))
 
         for info in self.rounds.values():
             info["comp"] = ";".join(sorted(a for a in info["agents"] if a))
@@ -228,6 +236,9 @@ class Store:
             z = number(r["z"])
             if z is not None and re.sub(r"[^a-z]", "", r["ability"].lower()) not in AIRBORNE:
                 heights[r["map"]][(int(x // 100), int(y // 100))].append(z)
+        self.casts_by_round = defaultdict(list)
+        for c in self.casts:
+            self.casts_by_round[c["round"][:4]].append(c)
         self.kills = [r for r in tables["kills"] if r["round"]]
         for r in self.kills:
             for who in ("killer", "victim"):
@@ -250,6 +261,12 @@ class Store:
                 for r in csv.DictReader(f):
                     self.moments[(r["series_id"], r["session"], r["game_id"], r["round"])].append(
                         {"t": float(r["seconds"]), "kind": r["kind"], "player": r["player_id"], "x": number(r["x"]), "y": number(r["y"])})
+        self.hits, self.has_hits = defaultdict(list), (Path(folder) / "hits.csv").exists()
+        if self.has_hits:
+            with open(Path(folder) / "hits.csv", newline="", encoding="utf-8") as f:
+                for sid, session, game, n, t, a, ax, ay, v, vx, vy, source, part, damage, health in islice(csv.reader(f), 1, None):
+                    self.hits[(sid, session, game, n)].append({"t": float(t), "by": a, "on": v, "x": number(ax), "y": number(ay), "x2": number(vx), "y2": number(vy),
+                                                               "source": source, "part": part, "damage": int(damage or 0), "health": number(health)})
         place_file, self.places = Path(folder) / "places.csv", {}
         if place_file.exists():
             found = defaultdict(list)

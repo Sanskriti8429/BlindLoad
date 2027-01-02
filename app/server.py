@@ -18,6 +18,7 @@ from urllib.parse import parse_qsl, urlsplit
 PROJECT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT))
 from app.advice import Advisor  # noqa: E402
+from app.analysis import Analyst  # noqa: E402
 from app.brief import brief  # noqa: E402
 from app.coach import Coach  # noqa: E402
 from app.match import Matches  # noqa: E402
@@ -38,7 +39,7 @@ PAGES = {"/": ("index.html", "text/html"), "/home.js": ("home.js", "text/javascr
          "/radar": ("radar.html", "text/html"), "/radar.js": ("radar.js", "text/javascript"),
          "/scene.js": ("scene.js", "text/javascript"), "/sky.js": ("sky.js", "text/javascript"), "/arena.js": ("arena.js", "text/javascript"),
          "/lay.js": ("lay.js", "text/javascript"), "/finish.js": ("finish.js", "text/javascript"), "/sound.js": ("sound.js", "text/javascript"), "/ragdoll.js": ("ragdoll.js", "text/javascript"), "/reader.js": ("reader.js", "text/javascript"),
-         "/figures.js": ("figures.js", "text/javascript"), "/stage.js": ("stage.js", "text/javascript"), "/vendor/three.js": ("vendor/three.js", "text/javascript")}
+         "/figures.js": ("figures.js", "text/javascript"), "/stage.js": ("stage.js", "text/javascript"), "/analysis.js": ("analysis.js", "text/javascript"), "/vendor/three.js": ("vendor/three.js", "text/javascript")}
 PAGES |= {f"/vendor/{name}.woff2": (f"vendor/{name}.woff2", "font/woff2") for name in (
     "saira-latin-400-normal", "saira-latin-600-normal",
     "saira-condensed-latin-500-normal", "saira-condensed-latin-700-normal")}
@@ -50,6 +51,7 @@ def make_handler(store, problem=""):
     players = Players(store) if store else None
     matches = Matches(store, players) if store else None
     coach = Coach(store) if store else None
+    analyst = Analyst(store, matches, coach) if store else None
     briefs = {}  # the data never changes while the app runs, so each brief is worked out once
 
     class Handler(BaseHTTPRequestHandler):
@@ -71,7 +73,7 @@ def make_handler(store, problem=""):
                 return self.reply(200, path.read_bytes(), kind, mark)
             if url.path in ("/api/options", "/api/utility", "/api/operator", "/api/radar", "/api/radar/games", "/api/radar/expect",
                             "/api/brief", "/api/advice", "/api/lineup", "/api/player", "/api/replay", "/api/ground", "/api/shape",
-                            "/api/matches", "/api/match", "/api/round"):
+                            "/api/matches", "/api/match", "/api/round", "/api/fights", "/api/report"):
                 if store is None:
                     return self.send(503, {"problem": problem})
                 if url.path == "/api/options":
@@ -85,6 +87,10 @@ def make_handler(store, problem=""):
                     number = filters.get("round", "")
                     answer = (matches.list() if url.path == "/api/matches" else matches.rounds(filters.get("game")) if url.path == "/api/match"
                               else matches.round(filters.get("game"), int(number)) if number.isdigit() else None)
+                    return self.send(200 if answer else 404, answer)
+                if url.path in ("/api/fights", "/api/report"):
+                    number = filters.get("round", "")
+                    answer = analyst.match(filters.get("game")) if url.path == "/api/report" else analyst.round(filters.get("game"), int(number)) if number.isdigit() else None
                     return self.send(200 if answer else 404, answer)
                 if url.path == "/api/ground":
                     return self.send(200, {"floor": store.ground.get(filters.get("map"), [])})

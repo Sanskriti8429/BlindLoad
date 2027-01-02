@@ -124,7 +124,7 @@ function createWorld(stage) {
     bare(new T.SphereGeometry(0.23, 14, 10).translate(0, 1.82, 0)), bare(new T.BoxGeometry(0.85, 0.11, 0.11).translate(0.48, 1.24, 0.17))]);
   const pin = T.mergeGeometries([bare(new T.CylinderGeometry(0.045, 0.045, 1.5, 6).translate(0, 0.75, 0)), bare(new T.SphereGeometry(0.27, 14, 10).translate(0, 1.62, 0))]);
   const cross = T.mergeGeometries([bare(new T.BoxGeometry(2, 0.2, 0.38).rotateY(Math.PI / 4)), bare(new T.BoxGeometry(2, 0.2, 0.38).rotateY(-Math.PI / 4))]);
-  const ringShape = new T.RingGeometry(0.5, 0.74, 40).rotateX(-Math.PI / 2), beamShape = new T.BoxGeometry(1, 1, 1).translate(0.5, 0, 0), hex = new T.CylinderGeometry(1, 1, 1, 6).translate(0, 0.5, 0);
+  const ringShape = new T.RingGeometry(0.5, 0.74, 40).rotateX(-Math.PI / 2), beamShape = new T.BoxGeometry(1, 1, 1).translate(0.5, 0, 0), ballShape = new T.SphereGeometry(1, 14, 10), hex = new T.CylinderGeometry(1, 1, 1, 6).translate(0, 0.5, 0);
 
   // ---- people
   const FIGURE = 3; // drawn three times life size from far away, or nobody would see them
@@ -133,7 +133,8 @@ function createWorld(stage) {
   let size = FIGURE, cast = new Map(), standing = [], stageGroup = new T.Group(), rate = 0;
   scene.add(stageGroup);
   function actors(list) {
-    labels.querySelectorAll(".name").forEach(t => t.remove());
+    labels.querySelectorAll(".name, .float").forEach(t => t.remove());
+    floats = []; clearStudy();
     for (const a of cast.values()) FigureKit.dispose(a.f);
     stageGroup.children.forEach(m => { if (m.userData.ring) { m.geometry.dispose(); m.material.dispose(); } });
     scene.remove(stageGroup);
@@ -150,9 +151,10 @@ function createWorld(stage) {
       tag.style.setProperty("--team", "#" + new T.Color(p.color).getHexString());
       tag.textContent = p.name;
       if (p.agent) tag.append(Object.assign(document.createElement("small"), { textContent: p.agent }));
+      const bar = p.health ? tag.appendChild(document.createElement("i")) : null;
       labels.append(tag);
       stageGroup.add(f.root, ring, under);
-      return [p.id, { id: p.id, f, ring, under, tag, color: new T.Color(p.color), at: new T.Vector3(), way: null, s: {} }];
+      return [p.id, { id: p.id, f, ring, under, tag, bar, hp: 100, color: new T.Color(p.color), at: new T.Vector3(), way: null, s: {} }];
     }));
   }
   /* list: [{ id, x, y, way: angle or null, speed, aim, shot, cast, dead, hit }], times in seconds since, hit = the angle the shot travelled
@@ -169,6 +171,7 @@ function createWorld(stage) {
       if (p.gun) FigureKit.hold(a.f, p.gun);
       a.s = { speed: p.speed, aim: p.aim, shot: p.shot, cast: p.cast, dead: p.dead, push: p.hit === undefined ? undefined : p.hit - a.way - Math.PI, force: p.force, seed: p.seed };
       a.tag.classList.toggle("down", p.dead !== undefined);
+      if (a.bar && p.hp !== undefined && p.hp !== a.hp) { a.hp = p.hp; a.bar.style.setProperty("--hp", `${Math.max(0, Math.min(100, p.hp))}%`); a.bar.classList.toggle("low", p.hp < 50); }
       a.ring.visible = p.dead === undefined;
     }
     wake();
@@ -254,7 +257,89 @@ function createWorld(stage) {
     scene.add(dust);
   }
 
-  let sparks = [], beacon = null;
+  let sparks = [], beacon = null, floats = [];
+  const BODY = { head: 1.62, body: 1.22, leg: 0.5, general: 1.0, "": 1.1 }, pierce = new T.Color(6, 4.6, 0.7); // where on the body a bullet landed
+  const TINT = { Flashes: new T.Color(2.4, 2.1, 1.1), Smokes: new T.Color(0.75, 0.85, 1.1), Recon: new T.Color(0.3, 1.1, 2.1), "Damage and stall": new T.Color(2.5, 0.8, 0.2), "Traps and placed utility": new T.Color(0.4, 1.9, 1.1) };
+  function say(text, at, lift, cls, seconds, color) { // words that rise from a place and fade
+    if (floats.length > 24) floats.shift().tag.remove();
+    const tag = Object.assign(document.createElement("div"), { className: "float " + cls, textContent: text });
+    if (color) tag.style.setProperty("--tint", color);
+    labels.append(tag);
+    floats.push({ tag, at: at.clone(), lift, life: 1, seconds, side: (floats.length % 3 - 1) * 34 });
+  }
+  function ageFloats(dt) {
+    floats = floats.filter(f => {
+      f.life -= dt / f.seconds;
+      if (f.life <= 0) { f.tag.remove(); return false; }
+      if (spot.copy(f.at).project(camera).z > 1) { f.tag.style.opacity = 0; return true; } // behind the camera
+      pinTo(f.tag, f.at, (f.lift + (1 - f.life) * 0.7) * size, `calc(-50% + ${f.side}px),-100%`);
+      f.tag.style.opacity = Math.min(1, f.life * 2.5);
+      return true;
+    });
+  }
+  // ---- one fight, laid out: every bullet that landed, the nearest teammate and the nearest cover
+  let study = null;
+  const SIDE = { attacker: new T.Color(2.6, 0.75, 0.25), defender: new T.Color(0.3, 2.1, 1.3) };
+  function showStudy(s) { // s: { lines: [{ x, y, z, x2, y2, z2, part, side, soft }], marks: [{ x, y, z, kind, text }] }
+    clearStudy();
+    const g = new T.Group();
+    study = { g, lines: [], marks: [] };
+    for (const l of s.lines) {
+      const color = l.soft ? pale.clone().multiplyScalar(0.8) : SIDE[l.side], m = new T.Mesh(beamShape, glow({ color: color.clone(), depthTest: !l.soft })), dot = new T.Mesh(ballShape, glow({ color: (l.part === "head" ? pierce : color).clone() }));
+      dot.visible = !l.soft;
+      g.add(m, dot);
+      study.lines.push({ m, dot, a: place(l.x, l.y, 0, l.z), b: place(l.x2, l.y2, 0, l.z2), up: l.soft ? 0.12 : 1.36, up2: l.soft ? 0.12 : BODY[l.part] ?? 1.1, thick: l.soft ? 0.03 : 0.022 });
+    }
+    for (const m of s.marks) {
+      const at = place(m.x, m.y, 0, m.z), color = m.kind === "cover" ? new T.Color(0.3, 2.2, 1.0) : m.kind === "mate" ? pale : hot, ring = new T.Mesh(ringShape, glow({ color: color.clone(), side: T.DoubleSide, depthTest: m.kind !== "cover" }));
+      ring.position.copy(at); ring.position.y += 0.14;
+      g.add(ring);
+      let post = null;
+      if (m.kind === "cover") { post = new T.Mesh(new T.CylinderGeometry(0.16, 0.5, 2.1, 20, 1, true).translate(0, 1.05, 0), glow({ color: color.clone().multiplyScalar(0.35), side: T.DoubleSide, depthTest: false })); post.userData.own = true; post.position.copy(at); g.add(post); }
+      const tag = Object.assign(document.createElement("div"), { className: "float mark " + m.kind, textContent: m.text });
+      labels.append(tag);
+      study.marks.push({ ring, post, tag, at });
+    }
+    scene.add(g);
+    wake();
+  }
+  function clearStudy() {
+    if (!study) return;
+    study.marks.forEach(m => m.tag.remove());
+    study.g.traverse(m => { m.material?.dispose(); if (m.userData.own) m.geometry.dispose(); });
+    scene.remove(study.g); study = null; wake();
+  }
+  const ends = [new T.Vector3(), new T.Vector3(), new T.Vector3(), new T.Vector3(1, 0, 0)];
+  function layStudy() { // lines are as thick and as high as the figures are big
+    if (!study) return;
+    const [p, q, d, along] = ends;
+    for (const l of study.lines) {
+      p.copy(l.a).y += l.up * size; q.copy(l.b).y += l.up2 * size;
+      const long = d.copy(q).sub(p).length() || 0.01;
+      l.m.position.copy(p); l.m.quaternion.setFromUnitVectors(along, d.divideScalar(long)); l.m.scale.set(long, l.thick * size, l.thick * size);
+      l.dot.position.copy(q); l.dot.scale.setScalar(0.075 * size);
+    }
+    for (const m of study.marks) { m.ring.scale.setScalar(size * 0.9); m.post?.scale.setScalar(size * 0.75); pinTo(m.tag, m.at, 2.3 * size, "-50%,-100%"); }
+  }
+  // The closest floor the shooter couldn't see, in a straight walk from where somebody died. Others: enemies to hide from as well, if possible.
+  function cover(from, shooter) { // both { x, y, z } in game units
+    if (!arena) return null;
+    const a = place(from.x, from.y, 0, from.z), s = place(shooter.x, shooter.y, 0, shooter.z);
+    for (let d = 1.6; d <= 8; d += 0.4) {
+      let found = null;
+      for (let i = 0; i < 24; i++) {
+        const v = i / 24 * Math.PI * 2, X = a.x + Math.cos(v) * d, Z = a.z + Math.sin(v) * d;
+        if (!openAt(X, Z) || arena.room(X, Z) < 0.4) continue;
+        let y = a.y, ok = true;
+        for (let k = 0.2; k <= d && ok; k += 0.2) { const px = a.x + Math.cos(v) * k, pz = a.z + Math.sin(v) * k, h = heightAt(px, pz, y); ok = openAt(px, pz) && Math.abs(h - y) < 0.6; y = h; }
+        if (!ok || sees(s.x, s.z, X, Z, s.y, y)) continue;
+        const safe = [0.5, -0.5].every(o => !sees(s.x, s.z, X + Math.cos(v) * o, Z + Math.sin(v) * o, s.y, y)); // not just a thin pillar
+        if (!found || safe && !found.safe) found = { X, Z, y, safe };
+      }
+      if (found) return { x: -found.Z * 100, y: found.X * 100, z: (found.y + arena.zero) * 100, metres: d };
+    }
+    return null;
+  }
   function streak(a, b, color, seconds, kind = "shot") {
     const m = new T.Mesh(beamShape, glow({ color: color.clone() })), dir = b.clone().sub(a);
     m.quaternion.setFromUnitVectors(new T.Vector3(1, 0, 0), dir.clone().normalize());
@@ -275,16 +360,29 @@ function createWorld(stage) {
       const k = cast.get(e.killer), from = place(e.x, e.y, 1.36 * size, e.z), to = place(e.x2, e.y2, 1.25 * size, e.z2), dir = to.clone().sub(from).normalize();
       if (k) { k.f.root.updateWorldMatrix(true, true); FigureKit.muzzle(k.f, from); }
       streak(from, to, fire, 0.34 * slow);
-      flash.position.copy(from); flash.intensity = filming ? 16 : 520; flash.userData.fade = 13 / slow;
+      flash.position.copy(from); flash.intensity = filming ? 16 : 58 * size * size; flash.userData.fade = 13 / slow;
       burst(from, 14, fire, 3 * size, 0.05 * size, 0.22 * slow, dir);
       burst(to, 34, blood, 2.6 * size, 0.045 * size, 0.6 * slow, dir);
       const v = cast.get(e.victim);
       if (!filming) ripple(place(e.x2, e.y2, 0, e.z2), blood, 0.9 * slow, 1.5 * size);
       if (v) burst(to, 22, v.color.clone().multiplyScalar(2.6), 1.6 * size, 0.05 * size, 1.1 * slow);
+    } else if (kind === "hit") { // e: { by, on, x, y, z, x2, y2, z2, part, damage, gun }
+      const k = cast.get(e.by), from = place(e.x, e.y, 1.36 * size, e.z), to = place(e.x2, e.y2, BODY[e.part] * size, e.z2), dir = to.clone().sub(from).normalize(), head = e.part === "head";
+      if (e.gun) {
+        if (k) { k.f.root.updateWorldMatrix(true, true); FigureKit.muzzle(k.f, from); }
+        streak(from, to, head ? pierce : fire, 0.42 * slow);
+        flash.position.copy(from); flash.intensity = filming ? 12 : 36 * size * size; flash.userData.fade = 16 / slow;
+        burst(from, 8, fire, 2.4 * size, 0.04 * size, 0.18 * slow, dir);
+      }
+      burst(to, head ? 26 : 14, head ? pierce : blood, 2.2 * size, 0.04 * size, 0.5 * slow, dir);
+      if (e.damage && (!filming || [e.by, e.on].includes(filming.kill.victim) && (e.on === filming.kill.victim || e.on === filming.kill.killer))) say(`${e.damage}${head ? " head" : e.part === "leg" ? " leg" : ""}`, place(e.x2, e.y2, 0, e.z2), 1.9, head ? "hit head" : "hit", 1.0 * slow);
     } else if (kind === "cast") {
-      const p = cast.get(e.player), color = p ? p.color.clone().multiplyScalar(1.8) : blue, at = place(e.x, e.y), hand = at.clone(); hand.y += 1.5 * size;
+      const p = cast.get(e.player), color = TINT[e.kind] ? TINT[e.kind].clone() : p ? p.color.clone().multiplyScalar(1.8) : blue, at = place(e.x, e.y), hand = at.clone(); hand.y += 1.5 * size;
       ripple(at, color, 1.2, 1.5 * size);
-      burst(hand, 16, color, 1.3 * size, 0.05 * size, 0.8);
+      burst(hand, e.kind === "Smokes" ? 40 : 16, color, (e.kind === "Flashes" ? 2.6 : 1.3) * size, (e.kind === "Smokes" ? 0.13 : 0.05) * size, e.kind === "Smokes" ? 1.8 : 0.8);
+      if (e.kind === "Flashes") { flash.position.copy(hand); flash.intensity = 90 * size * size; flash.userData.fade = 7; }
+      if (e.kind === "Recon") ripple(at, color, 1.9, 4.5 * size);
+      if (e.label) say(e.label, at, 2.5, "used", 1.7, "#" + color.clone().multiplyScalar(0.6).getHexString());
       const l = Math.hypot(e.ax || 0, e.ay || 0);
       if (l) streak(hand, hand.clone().add(new T.Vector3(e.ay / l * 9, 0.6 * size, -e.ax / l * 9)), color, 0.75, "throw");
     } else {
@@ -338,7 +436,7 @@ function createWorld(stage) {
   function film(kill, u) { // u: seconds before (-) or after (+) the shot
     const a = place(kill.x, kill.y, 0, kill.z), b = place(kill.x2, kill.y2, 0, kill.z2), dir = new T.Vector3(b.x - a.x, 0, b.z - a.z), far = Math.max(dir.length(), 0.5);
     dir.normalize();
-    if (!filming) { before = now(); filming = { at: new T.Vector3(), to: new T.Vector3() }; finish.uniforms.cut.value = calm ? 0 : 1; flight = null; finish.reach(0.7); shadowSize(); lightOn((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2, Math.max(16, far * 0.62 + 9)); document.body.classList.add("filming"); }
+    if (!filming) { before = now(); filming = { at: new T.Vector3(), to: new T.Vector3(), kill }; finish.uniforms.cut.value = calm ? 0 : 1; flight = null; finish.reach(0.7); shadowSize(); lightOn((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2, Math.max(16, far * 0.62 + 9)); document.body.classList.add("filming"); }
     const right = new T.Vector3(-dir.z, 0, dir.x), clear = sees(a.x, a.z, b.x, b.z, a.y, b.y);
     const back = roomy(a, dir.clone().negate(), 3.3), aside = roomy(a, right, 0.85), eye0 = a.clone().addScaledVector(dir, -Math.max(back, 0.9)).addScaledVector(right, aside);
     eye0.y += 2.0 + (back < 2 ? (2 - back) * 0.9 : 0) + 0.10 * Math.max(0, -u);
@@ -631,6 +729,7 @@ function createWorld(stage) {
     let end;
     aim = to;
     if (to === "home" || to === "top") end = homeView(to === "top");
+    else if (to.target) end = { target: to.target.clone(), radius: to.radius, polar: to.polar, angle: spin };
     else { end = { target: to.clone(), radius: Math.max(62, box.size * 0.62), polar: 0.92, angle: spin }; }
     const start = arrive ? { ...end, radius: end.radius * 1.9, polar: 1.28, angle: end.angle - 1.5 } : now();
     while (end.angle - start.angle > Math.PI) start.angle += 2 * Math.PI;
@@ -652,7 +751,7 @@ function createWorld(stage) {
 
   function frameView() { // keeps the map centred in the space the panels leave free
     camera.aspect = wide / tall;
-    if (filming) camera.setViewOffset(wide, tall, Math.min(0, panel) * 0.36, 0, wide, tall); else camera.setViewOffset(wide, tall, panel / 2, (bottomBar - topBar) / 2, wide, tall);
+    if (filming) camera.setViewOffset(wide, tall, panel < 0 ? panel * 0.36 : panel / 2, 0, wide, tall); else camera.setViewOffset(wide, tall, panel / 2, (bottomBar - topBar) / 2, wide, tall);
     camera.updateProjectionMatrix();
   }
 
@@ -711,6 +810,8 @@ function createWorld(stage) {
     kit.calm.value = dim * 0.62;
     sun.intensity = look.power * (1 - dim * 0.42);
     animate(dt);
+    layStudy();
+    ageFloats(dt * (filming ? Math.max(rate, 0.15) : 1));
     ageSparks(dt * (filming ? Math.max(rate, 0.15) : 1));
     drift(dt * (filming ? Math.max(rate, 0.15) : 1));
     if (reveal) { reveal.grow.value = Math.min(99, reveal.grow.value + dt * 34); reveal.time.value = t / 1000; }
@@ -752,7 +853,8 @@ function createWorld(stage) {
   if (!arena) requestAnimationFrame(() => setTimeout(() => { if (!arena) { setCamera({ target: new T.Vector3(0, 0, 0), radius: 60, polar: 1.50, angle: 0.62 }); stage.classList.remove("arriving"); wake(); } }));
 
   return {
-    canvas, show, update, places, actors, moveActors, onFall: f => { fellDown = f; }, spark, spike, film, endFilm, blind, clearBlind, onFloor, across: (x, y, z) => { const p = place(x, y, 1, z).project(camera); return p.z > 1 ? 0 : Math.max(-1, Math.min(1, p.x)); }, // where on the screen something is, from left to right
+    canvas, show, update, places, actors, moveActors, onFall: f => { fellDown = f; }, spark, spike, film, endFilm, refit: () => { resize(); }, showStudy, clearStudy, cover, seen: (a, b) => { const p = place(a.x, a.y, 0, a.z), q = place(b.x, b.y, 0, b.z); return sees(p.x, p.z, q.x, q.z, p.y, q.y); },
+    lookAt: (x, y, z, x2, y2, z2, least = 42) => { const a = place(x, y, 0, z), b = place(x2, y2, 0, z2); fly({ target: a.clone().lerp(b, 0.5), radius: Math.min(homeView().radius, Math.max(least, a.distanceTo(b) * 3.2)), polar: 0.55 }, 900); }, blind, clearBlind, onFloor, across: (x, y, z) => { const p = place(x, y, 1, z).project(camera); return p.z > 1 ? 0 : Math.max(-1, Math.min(1, p.x)); }, // where on the screen something is, from left to right
     clearLine: (x, y, x2, y2) => arena?.sees(y / 100, -x / 100, y2 / 100, -x2 / 100) || false,
     ground: buildGround, place, setCamera, box: () => box,
     direct: fn => { showreel = fn; if (fn) flight = null; wake(); }, // hands the camera to a page's own animation

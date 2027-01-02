@@ -167,6 +167,7 @@ def learn(store):
                 far = sorted((math.dist(s, (x, y)) / 100, team[p] == mine) for p, s in spots.items())
                 own, before = last.get(v), [c for c in throws[v] if c <= t]
                 deaths.append({
+                    "t": t, "killer": a, "victim": v, "gun": r["weapon"], "metres": next((d for d, friend in far if not friend), 0) if spots.get(a) is None else math.dist(spots[a], (x, y)) / 100,
                     "round": (*key, two[mine]["team"]), "info": two[mine], "side": two[mine]["side"], "agent": two[mine]["guns"][v][1], "us": alive[mine], "them": alive[1 - mine], "post": t > plant,
                     "mates": [d for d, friend in far if friend], "foes": [d for d, friend in far if not friend], "sure": True,
                     "after": t - own[0] if own else None, "moved": math.dist(own[1:], (x, y)) / 100 if own else 99, "x": x, "y": y,

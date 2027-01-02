@@ -200,3 +200,20 @@ def test_tracks_hold_times_and_only_one_place_before_the_round(tmp_path):
     p = parse_with(tmp_path, f)
     track = p.tracks[(1, "g1", 1, "a1")]
     assert [x for _, x, _ in track] == [5, 10, 10] and track[0][0] > 0
+
+
+def test_hits_and_abilities_left(tmp_path):
+    f = Feed()
+    f.start("g1")
+    give(f, [{"name": "vandal"}])
+    f.games[-1]["teams"][0]["players"][0] |= {"currentArmor": 50, "abilities": [{"id": "x", "name": "smoke", "charges": 2}, {"id": "y", "name": "flash", "charges": 0}]}
+    f.round("g1", 1, 3000)
+    hit = next(e["events"][0] for e in f.envs if e["events"][0]["type"] == "player-damaged-player")
+    hit["actor"]["stateDelta"]["round"] |= {"damageDealtTargets": [{"target": {"name": "head"}}], "damageDealt": 85}
+    hit["target"]["state"]["round"] = {"currentHealth": -10}
+    used = next(e["events"][0] for e in f.envs if e["events"][0]["type"] == "player-used-ability")
+    used["actor"]["state"]["game"]["abilities"] = [{"id": "x", "name": "smoke", "charges": 1}]
+    p = parse_with(tmp_path, f)
+    assert p.hits == [(1, "g1", 1, 2.0, "a1", 10, 2, "b1", 20, 2, "grenade", "head", 85, 0)]
+    row = p.tables()["loadouts"][0]
+    assert (row["armor"], row["abilities"], row["left"]) == (50, "smoke:2", "smoke:1")

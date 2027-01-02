@@ -465,7 +465,6 @@ async function start() {
   for (const [id, kind] of [["pick-died", "death"], ["pick-killed", "kill"]]) $(id).onclick = () => { const e = clicked; mark(kind); place(e); };
   $("not-me").onclick = chooseMe;
   $("review-next").onclick = () => next(); $("review-stop").onclick = endReview;
-  $("edit").onclick = () => { endReview(); report = null; $("work").classList.remove("auto"); document.querySelector(".side").prepend(document.querySelector(".mini")); refresh(); };
   $("again").onclick = () => { $("choose").hidden = true; $("add").hidden = false; };
   $("undo").onclick = () => { if (waiting) waiting = null; else moments.pop(); $("whys").hidden = true; report = null; save(); refresh(); };
   $("insights").onclick = analyse;

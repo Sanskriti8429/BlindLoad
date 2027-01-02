@@ -26,6 +26,18 @@ def best(guns):
     return max((g for g in guns if g in SIZE), key=SIZE.index, default="")
 
 
+def merged(hits):
+    """Burning and poison arrive as many small hits: one line for each."""
+    out = []
+    for h in hits:
+        last = next((q for q in reversed(out) if q["by"] == h["by"] and q["on"] == h["on"]), None)
+        if h["source"] not in GUNS and last and last["source"] == h["source"] and h["t"] - last["end"] < 1.5:
+            last.update(damage=last["damage"] + h["damage"], health=h["health"], end=h["t"])
+        else:
+            out.append(h | {"end": h["t"]})
+    return out
+
+
 class Matches:
     def __init__(self, store, players):
         self.store, self.names = store, players.names
@@ -33,11 +45,9 @@ class Matches:
         self.games = defaultdict(dict)   # game id -> round number -> team keys
         for key in store.rounds:
             self.games["|".join(key[:3])].setdefault(int(key[3]), []).append(key)
-        self.kills, self.casts = defaultdict(list), defaultdict(list)
+        self.kills, self.casts = defaultdict(list), store.casts_by_round
         for r in store.kills:
             self.kills[(r["series_id"], r["session"], r["game_id"], r["round"])].append(r)
-        for c in store.casts:
-            self.casts[c["round"][:4]].append(c)
 
     def list(self):
         out = []
@@ -99,7 +109,7 @@ class Matches:
                 continue
             known[c["player_id"]].append((t, c["x"], c["y"]))
             ax, ay = self.store._aim(c["aim"])
-            casts.append({"t": t, "player": c["player_id"], "ability": c["ability"], "x": round(c["x"]), "y": round(c["y"]), "ax": ax, "ay": ay})
+            casts.append({"t": t, "player": c["player_id"], "ability": c["ability"], "kind": c["category"], "x": round(c["x"]), "y": round(c["y"]), "ax": ax, "ay": ay})
         people = []
         for key in keys:
             info = self.store.rounds[key]
@@ -119,9 +129,15 @@ class Matches:
         ways = self.ways(name)
         for k in kills:
             k["z"], k["z2"] = level(k["killer"], k["t"], k["x"], k["y"]), level(k["victim"], k["t"], k["x2"], k["y2"])
+        hits = []
+        for h in merged(sorted(self.store.hits.get(short, []), key=lambda h: h["t"])):
+            if None not in (h["x"], h["y"], h["x2"], h["y2"]):
+                hits.append({k: h[k] for k in ("t", "by", "on", "source", "part", "damage", "health")} | {
+                    "x": round(h["x"]), "y": round(h["y"]), "z": level(h["by"], h["t"], h["x"], h["y"]), "x2": round(h["x2"]), "y2": round(h["y2"]), "z2": level(h["on"], h["t"], h["x2"], h["y2"]),
+                    "gun": h["source"] in GUNS})
         end = max([k["t"] for k in kills] + [c["t"] for c in casts] + [m[0] for p in people for m in p["path"]] + [10]) + 2
         events = [e for e in self.store.moments.get(short, []) if e["t"] <= end + 5]
-        answer = {"players": people, "kills": kills, "casts": sorted(casts, key=lambda c: c["t"]), "events": events, "length": round(end, 1),
+        answer = {"players": people, "kills": kills, "hits": hits, "casts": sorted(casts, key=lambda c: c["t"]), "events": events, "length": round(end, 1),
                   "winner": next((k[4] for k in keys if self.store.rounds[k]["won"]), None)}
         if len(self.done) > 60:
             self.done.clear()

@@ -74,6 +74,18 @@ The 40% line is our own choice. Prices were checked for patch 13.11. The advice 
 - Lines go from eye height to head height, so boxes, low walls, openings and upper floors count. The map is measured from play (see "The 3D map"), so this is a guide and not an exact line of sight.
 - **Check:** the app tests the same lines on real gun kills from the loaded matches (up to about 900 on each map) and shows how many were clear. Kills through walls and smokes count against it.
 
+### The analysis beside a match
+
+- **Hits.** GRID records every hit: who, on whom, with what, the body part, the damage and the health left. `hits.csv` keeps them. Burning and poison arrive as many small hits and are shown as one. We checked 140 player totals from 14 maps against the totals GRID keeps itself: kills and damage were the same in all of them. Deaths were the same in 135; the others died without an enemy, for example to the spike, and such deaths are not fights.
+- **Not accuracy.** Shots that miss are not in the data. So we show where bullets landed (26% of those that hit landed on the head), never a hit rate.
+- **A fight** is every hit between the two players, and on the victim, in the 6 seconds before the kill, back to the last pause of 3 seconds.
+- **Win chance** comes from the coach's round model: who is alive, the side and the spike. It doesn't know guns, money, health or the time left. The turning point is the kill or plant that moved it most towards the winner.
+- **What could have been done** is chosen from facts, at most three per fight: a second fight from the same spot, several enemies at once, low health, an ability used just before, a weak gun for the range, no teammate near, abilities left unused, hits that never reached the head. Sentences with a percentage are counted in the loaded matches. The advice itself is general and we can't prove that it would have changed this fight.
+- **Gun against gun** counts how often one gun beat the other at four ranges (up to 10, 20, 30 metres and beyond). It is only shown from 50 fights. The loser's gun is the last one they hit somebody with, or else their most expensive one, so it is sometimes wrong.
+- **Closest cover** is the nearest floor within 8 metres, in a straight walk, that the shooter could not see on our map. Our maps lack small objects, and other enemies may see that place.
+- **Abilities left** are followed from the charges in the feed. Compared with the next complete snapshot, 93 to 97% were the same; most differences were abilities that had refilled. The feed never says where an ability landed, so the app shows who used it and where they stood.
+- **Team habits** use the same test as the coach, on all deaths of a team in the match.
+
 ## My replay
 
 - The recording is opened by the browser on the player's own computer. Only the marked moments go to the local app. Nothing is sent to the internet.
@@ -86,11 +98,10 @@ The 40% line is our own choice. Prices were checked for patch 13.11. The advice 
   - the watched player's health, bullets and ability charges at the bottom.
 - **Kill and ability details.** Around each kill or death the app looks again, closer together, and compares: health left after a kill, time from the first hit to the death, bullets fired, which abilities were still ready and how long ago the last one was used. A headshot is the sign in the kill feed. An ability counts as used when its charges go down after the round has started, so traps placed in the buy phase are not counted. Digits are compared with digits we draw ourselves in an open font.
 - **Tested on** four recordings of one Ascent match (about 3 minutes, 1080p). All 11 kills in the feed were found, and both deaths of the watched player. One of them happened before its clip began, so its place was left open. To test kills, we put another player's name on the card: the 2 kills and 1 death of that player were found. At low-quality 720p the death was found, but not its place. For the new details we checked the same recordings by eye: in 13 test pictures nearly all numbers were read correctly, and every headshot was right. Health, bullets and abilities can only be read for the player the camera follows. Other maps and later rounds are not tested yet.
-- **Choosing yourself.** The app starts with the player the camera followed most. Anybody who died in the recording can be chosen instead. For somebody who wasn't followed, kills and deaths come from the kill feed, and places of deaths from the blue X the viewer draws on the minimap. In our clips all 4 such deaths that we could check by eye were right. The places of their kills, and of deaths on the red team, have to be clicked.
+- **Choosing yourself.** The app starts with the player the camera followed most. Anybody who died in the recording can be chosen instead. For somebody who wasn't followed, kills and deaths come from the kill feed, and places of deaths from the blue X the viewer draws on the minimap. In our clips all 4 such deaths that we could check by eye were right. The places of their kills, and of deaths on the red team, stay open: those fights are still coached, but not shown on the map.
 - **No marking needed.** The report opens by itself, and the review plays the most costly deaths and the best kill with the coach's comments. The chosen name's shape is remembered in the browser. A fight without a known place still counts for the coach.
 - **Walking into a fight.** For the followed player the app also measures how far they moved in the 5 seconds before a death. This is told for single deaths only: we have no professional numbers to compare it with.
-- **Marked by hand.** When a recording of the replay viewer is open, the app also reads who was alive and how near they were at a moment marked by hand.
-- No pictures from the game are stored in BlindLoad. The player can remove a wrong moment, add a missing one, or mark everything by hand, for example in recordings made while playing.
+- No pictures from the game are stored in BlindLoad. A recording that can't be read, for example one made while playing, can be marked by hand instead.
 - Deaths within 8 metres of each other on the same side count as one habit.
 - A place where the player died twice or more is shown as a repeat. We no longer call single places "risky": even the places with the worst pro record (under 45% won) were won 47.5% of the time in other matches, so the place alone says little.
 - It is for learning after a match. It does not run during a game.
