@@ -17,17 +17,18 @@
 <main id="main" class="replay">
   <section id="add">
     <h1 class="ask">Learn from your own match</h1>
-    <p>Record a match in VALORANT's replay viewer and add it here. BlindLoad finds your kills and deaths by itself. The video stays on this computer and is never uploaded.</p>
+    <p>Record a match in VALORANT's replay viewer and add it here. The coach watches it for you, finds your kills and deaths, and tells you what went wrong. You don't have to mark anything. The video stays on this computer and is never uploaded.</p>
     <label id="drop"><input id="file" type="file" accept="video/*,.mkv" multiple><b>Drop your recordings here</b><span>or click to choose. Clips of the same match can be added together (MP4 works best)</span></label>
     <p id="add-problem" role="alert"></p>
-    <ol class="path"><li><b>Record the replay</b>Open the match in VALORANT's replay viewer, follow yourself, and record the screen in 1080p with Windows + Alt + R.</li><li><b>Add it here</b>The app reads the map, your side, and where you were at each kill and death.</li><li><b>Get coached</b>An AI model trained on pro matches explains each death, finds your habits and says what to practise.</li></ol>
+    <ol class="path"><li><b>Record the replay</b>Open the match in VALORANT's replay viewer, follow yourself, and record the screen in 1080p with Windows + Alt + R.</li><li><b>Add it here</b>That's all you do. The app watches it and finds the map, your side, and every kill and death.</li><li><b>Get coached</b>An AI model trained on pro matches explains each death, finds your habits and says what to practise.</li></ol>
   </section>
-  <section id="reading" hidden><h1 class="ask">Reading your recording</h1><p id="reading-text" aria-live="polite"></p><div class="bar"><i id="reading-bar"></i></div><button id="by-hand" type="button">Stop and mark my fights by hand</button></section>
-  <section id="choose" hidden><h1 class="ask">Which map is it?</h1><p id="choose-why"></p><div id="tiles"></div></section>
+  <section id="reading" hidden><h1 class="ask">Your coach is watching</h1><p id="reading-text" aria-live="polite"></p><div class="bar"><i id="reading-bar"></i></div><button id="by-hand" type="button">Stop</button></section>
+  <section id="choose" hidden><h1 class="ask">This one can't be read</h1><p id="choose-why"></p><button id="again" class="go" type="button">Add another recording</button><p class="note">Or choose the map and mark your fights yourself:</p><div id="tiles"></div></section>
   <section id="work" hidden>
     <div class="film">
       <div id="parts" class="switch" role="group" aria-label="Recording" hidden></div>
       <video id="video" controls playsinline preload="metadata"></video>
+      <div id="review" hidden><div class="review-head"><b id="review-n"></b><button id="review-next" type="button">Next</button><button id="review-stop" type="button">Stop</button></div><h2 id="review-what"></h2><p id="review-say" aria-live="polite"></p></div>
       <div class="keys">
         <div class="switch" role="group" aria-label="Your side"><button id="def" type="button" aria-pressed="true">I'm defending</button><button id="att" type="button" aria-pressed="false">I'm attacking</button></div>
         <button id="died" type="button">I died <kbd>D</kbd></button><button id="killed" type="button">I got a kill <kbd>K</kbd></button>
@@ -37,9 +38,11 @@
       <div id="whys" hidden></div>
     </div>
     <div class="side">
-      <div class="mini"><canvas id="canvas" role="img" aria-label="Map. Click where you were."></canvas></div>
-      <p id="found" hidden></p>
-      <div class="side-head"><h2 id="count"></h2><button id="undo" type="button">Undo</button><button id="insights" class="go" type="button">See what to fix</button></div>
+      <div class="mini"><canvas id="canvas" role="img" aria-label="Map. Click where you were."></canvas>
+        <div id="ask" aria-live="polite" hidden><b></b><button id="ask-stop" type="button">Cancel</button></div>
+        <div id="pick" hidden><button id="pick-died" type="button">I died here</button><button id="pick-killed" type="button">I got a kill here</button></div></div>
+      <div id="found" hidden><img id="me" alt="The player you chose" hidden><p id="found-text"></p><button id="not-me" type="button">That's not me</button><div id="who" hidden><p>Which one is you?</p><div id="names"></div><p class="note" id="who-note"></p></div></div>
+      <div class="side-head"><h2 id="count"></h2><button id="edit" type="button">Change something</button><button id="undo" type="button">Undo</button><button id="insights" class="go" type="button">See what to fix</button></div>
       <ul id="moments"></ul>
       <div id="report" hidden></div>
     </div>

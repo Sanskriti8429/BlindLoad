@@ -16,6 +16,7 @@ const Reader = (() => {
     return {
       part(name) { const [x, y, w, h] = BOX[name], k = video.videoWidth / 1920, g = can[name]; g.drawImage(video, x * k, y * k, w * k, h * k, 0, 0, w, h); return g.getImageData(0, 0, w, h); },
       picture(name) { return can[name].canvas.toDataURL(); },
+      cut(name, x, y, w, h) { const c = document.createElement("canvas"); c.width = w; c.height = h; c.getContext("2d").drawImage(can[name].canvas, x, y, w, h, 0, 0, w, h); return c.toDataURL(); },
       seek(t) {
         return new Promise(done => {
           const at = limit(t, 0, Math.max(0, video.duration - 0.05));
@@ -64,6 +65,7 @@ const Reader = (() => {
     return q > 1e-6 ? (ab - a * b / n) / Math.sqrt(q) : 0;
   }
   function search(t, s, xs, xe) { let best = { v: 0, x: 0, y: 0 }; for (let y = -1; y <= s.h - t.h + 1; y++) for (let x = xs; x <= xe; x++) { const v = alike(t, s, x, y); if (v > best.v) best = { v, x, y }; } return best; }
+  const pack = s => ({ w: s.w, h: s.h, d: Array.from(s.d, v => Math.round(v * 9)).join("") }), unpack = s => ({ w: s.w, h: s.h, d: Float32Array.from(s.d, v => v / 9) }); // a name's shape, small enough to remember
   const sameName = (a, b) => Math.abs(a.w / a.h - b.w / b.h) < 0.14 * (a.w / a.h) ? alike(resize(a, 72, 14), resize(b, 72, 14), 0, 0) : 0;
 
   // ---- what one picture tells
@@ -86,8 +88,8 @@ const Reader = (() => {
       for (; x > 40; x--) { if (line(x) === victim) { gap = 0; edge = x; } else if (++gap > 7) break; }
       const next = [0, 0, 0]; for (let i = edge - 46; i < edge - 14; i++) next[line(Math.max(0, i))]++;
       const killer = next[1] > next[2] ? 1 : 2, text = letters(img, 0, top, w, TALL), from = edge + 6;
-      if (next[killer] < 14 || killer === victim) { rows.push({ victim, killer: 0, edge, text, name: tight(cut(text, Math.max(from, TEXT_END - 190), 6, TEXT_END + 2 - Math.max(from, TEXT_END - 190), 22)) }); continue; }
-      rows.push({ victim, killer, edge, text, name: tight(cut(text, from, 6, TEXT_END + 2 - from, 22)) });
+      if (next[killer] < 14 || killer === victim) { rows.push({ victim, killer: 0, edge, top, text, name: tight(cut(text, Math.max(from, TEXT_END - 190), 6, TEXT_END + 2 - Math.max(from, TEXT_END - 190), 22)) }); continue; }
+      rows.push({ victim, killer, edge, top, text, name: tight(cut(text, from, 6, TEXT_END + 2 - from, 22)) });
     }
     return rows.filter(r => r.name);
   }
@@ -118,7 +120,8 @@ const Reader = (() => {
 
   function alive(img) { // the white health bars under the portraits at the top: [left team, right team]
     const light = (x0, y0, w, h) => { let n = 0, sum = 0; for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) { const i = (y * img.width + x) * 4, v = Math.min(img.data[i], img.data[i + 1], img.data[i + 2]); n += v > 200; sum += v; } return [n / w / h, sum / w / h]; };
-    return [466, 1191].map(from => { let n = 0; for (let i = 0; i < 5; i++) { const x = from + 66 * i - BOX.bars[0]; if ([x - 20, x + 11].some(a => light(a, 10, 9, 5)[0] > 0.35 && light(a, 4, 9, 3)[1] < 215)) n++; } return n; });
+    const hurt = x0 => { let n = 0; for (let y = 10; y < 15; y++) for (let x = x0; x < x0 + 5; x++) { const i = (y * img.width + x) * 4; n += img.data[i] > 175 && img.data[i + 1] < 105 && img.data[i + 2] < 115; } return n > 9; };
+    return [466, 1191].map(from => { let n = 0; for (let i = 0; i < 5; i++) { const x = from + 66 * i - BOX.bars[0]; if ([x - 20, x + 11].some(a => light(a, 10, 9, 5)[0] > 0.35 && light(a, 4, 9, 3)[1] < 215) || hurt(x - 20)) n++; } return n; });
   }
   function planted(img) { let n = 0; for (let i = 0; i < img.data.length; i += 4) n += img.data[i] > 170 && img.data[i + 1] < 75 && img.data[i + 2] < 90; return n / (img.data.length / 4) > 0.12; }
   const DISC = Array.from({ length: 24 }, (_, i) => [Math.cos(i / 12 * Math.PI), Math.sin(i / 12 * Math.PI)]);
@@ -142,6 +145,20 @@ const Reader = (() => {
       for (let j = -8; j <= 8; j++) for (let i = -8; i <= 8; i++) { const q = (y + j) * w + x + i; if (q >= 0 && q < v.length) v[q] = 0; }
     }
     return out;
+  }
+
+  function cross(before, after) { // the viewer puts a small blue X where somebody of the green team dies. (The red one drowns in the enemies' icons.)
+    const { width: w, height: h } = after, tone = (d, i) => d[i + 2] - d[i], more = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) more[i] = limit((tone(after.data, i * 4) - tone(before.data, i * 4)) / 70);
+    let best = { v: 0 };
+    for (let y = 6; y < h - 6; y++) for (let x = 6; x < w - 6; x++) {
+      const i = y * w + x; if (more[i] < 0.5) continue;
+      let on = more[i], off = 0; // both diagonals have the colour, and the gaps between them don't
+      for (let k = 1; k <= 4; k++) for (const q of [i - k * w - k, i - k * w + k, i + k * w - k, i + k * w + k]) on += more[q];
+      for (const k of [3, 4, 5]) off += more[i - k] + more[i + k] + more[i - k * w] + more[i + k * w];
+      const v = on / 17 - off / 12; if (v > best.v) best = { v, x, y };
+    }
+    return best;
   }
 
   // ---- which map the minimap shows, and how to get from it to our own map
@@ -193,9 +210,10 @@ const Reader = (() => {
   }
 
   /* files: the recordings in order. floors: { map: [[x, y] in metres] }. tell(progress 0..1, text).
-     Answers { ok, reason, map, name: picture of the player's name, moments: [{ kind, t, part, x, y, side, and if seen: us, them, post, mates, foes, traded, after, moved }], turns: how often the minimap is turned } */
-  async function read(files, floors, tell, stopped = () => false) {
-    const looks = [], seen = [], pictures = [], kills = []; const videos = []; let long = 0;
+     Answers { ok, reason, map, name: picture of the player's name, moments: [{ kind, t, part, x, y, side, and if seen: us, them, post, mates, foes, traded, after, moved, walked }], turns: how often the minimap is turned,
+     players: everybody who can be chosen, of(i): the moments of one of them, facts(moment, i): what a moment marked by hand is missing } */
+  async function read(files, floors, tell, stopped = () => false, mine = null) {
+    const looks = [], seen = [], pictures = [], kills = [], players = []; const videos = []; let long = 0;
     for (const f of files) { const v = await load(f); videos.push(v); long += v.duration; }
     const cams = videos.map(camera);
     if (videos.some(v => Math.abs(v.videoWidth / v.videoHeight - 16 / 9) > 0.02)) return { ok: false, reason: "shape" };
@@ -209,7 +227,7 @@ const Reader = (() => {
       if (stopped()) return { ok: false, reason: "stopped" };
       const c = card(cams[part].part("card")), look = { part, t, team: c?.team || 0, who: -1, spike: spike(cams[part].part("spike")) };
       if (c) {
-        look.who = seen.findIndex(p => sameName(p.name, c.name) > 0.8);
+        look.who = seen.findIndex(p => sameName(p.name, c.name) > 0.7);
         if (look.who < 0) { seen.push({ name: c.name, n: 0, picture: cams[part].picture("card") }); look.who = seen.length - 1; }
         seen[look.who].n++;
         if (looks.length % want === 0 || pictures.length < 5) pictures.push(cams[part].part("map"));
@@ -218,54 +236,118 @@ const Reader = (() => {
       for (const r of feed(cams[part].part("feed"))) { // one kill stays in the feed for several looks: put them together by the victim's name
         const known = kills.findLast(k => k.part === part && t - k.last < 4.6 && k.victim === r.victim && sameName(k.rows[0].name, r.name) > 0.72);
         if (known) { known.last = t; if (known.rows.length < 3) known.rows.push(r); } else kills.push({ part, first: t, last: t, victim: r.victim, killer: r.killer, rows: [r] });
+        if (r.killer && !players.some(p => p.team === r.victim && sameName(p.name, r.name) > 0.72)) players.push({ team: r.victim, name: r.name, picture: cams[part].cut("feed", r.edge + 4, r.top, BOX.feed[2] - r.edge - 4, TALL) });
       }
       tell((videos.slice(0, part).reduce((n, q) => n + q.duration, 0) + t) / long * 0.9, "Reading the kill feed");
     }
     tell(0.92, "Finding the map");
-    const me = seen.reduce((a, p, i) => p.n > (seen[a]?.n || 0) ? i : a, 0), shape = outline(pictures.slice(0, 25)), map = fit(shape, floors);
     if (!seen.length) return { ok: false, reason: "viewer" };
-    // the name on the card is larger than in the feed: shrink it, find it once, then look for that exact picture
-    const mine = looks.find(l => l.who === me).team, big = seen[me].name, tries = [0.69, 0.715, 0.74].map(k => padded(resize(big, Math.round(big.w * k), Math.round(big.h * k)), 2));
-    const test = (r, ts) => { let d = 0, k = 0; for (const t of ts) { if (r.victim === mine) d = Math.max(d, search(t, r.text, TEXT_END - t.w - 2, TEXT_END - t.w + 7).v); if (r.killer === mine && r.victim !== mine) k = Math.max(k, search(t, r.text, Math.max(0, r.edge - 480), r.edge - t.w - 10).v); } return [d, k]; };
-    const found = [];
-    const match = (k, ts) => { const s = k.rows.slice(0, 3).map(r => test(r, ts)); return [Math.max(...s.map(v => v[0])), Math.max(...s.map(v => v[1]))]; };
-    for (const k of kills) [k.death, k.kill] = match(k, tries);
-    const clear = kills.reduce((a, k) => k.death > (a?.death || 0.8) ? k : a, null); // once the player has died, the feed itself shows the name at the right size
-    if (clear) for (const k of kills) { const [d, v] = match(k, [padded(clear.rows[0].name, 2)]); k.death = Math.max(k.death, d); k.kill = Math.max(k.kill, v); }
-    for (const k of kills) if (Math.max(k.death, k.kill) > (clear ? 0.8 : 0.74)) {
-      const kind = k.death >= k.kill ? "death" : "kill", again = found.find(f => f.kind === kind && f.k.part === k.part && k.first - f.k.last < 6 && (kind === "death" || sameName(f.k.rows[0].name, k.rows[0].name) > 0.5)); // the same row, read badly for a moment
-      if (!again) found.push({ kind, k });
+    const shape = outline(pictures.slice(0, 25)), map = fit(shape, floors), floor = map.v > 0.6 ? near(shape) : null, known = map.v > 0.6 && map.v - map.second > 0.03;
+    const shrunk = card => [0.69, 0.715, 0.74].map(k => padded(resize(card, Math.round(card.w * k), Math.round(card.h * k)), 2)); // the name on the card is larger than in the feed
+    const has = (t, r, mine) => [r.victim === mine ? search(t, r.text, TEXT_END - t.w - 2, TEXT_END - t.w + 7).v : 0, r.killer === mine && r.victim !== mine ? search(t, r.text, Math.max(0, r.edge - 480), r.edge - t.w - 10).v : 0];
+    const match = (k, ts, mine) => { let d = 0, v = 0; for (const r of k.rows) for (const t of ts) { const [x, y] = has(t, r, mine); d = Math.max(d, x); v = Math.max(v, y); } return [d, v]; };
+    const green = mine => mine === 1, sides = (img, mine) => { const [l, r] = alive(img); return green(mine) ? [l, r] : [r, l]; };
+    const ringTeam = async (cam, mini) => { const c = card(cam.part("card")), r = c && ring(mini, floor); return r && r.v > 0.43 ? { team: c.team, at: [r.x, r.y], name: c.name } : null; };
+    async function spots(cam, mine, n) { // everybody of one team on the minimap; the watched player has a ring and no number
+      const mini = cam.part("map"), r = await ringTeam(cam, mini), own = r?.team === mine ? [r.at] : [];
+      return [...own, ...people(mini, green(mine), Math.max(0, n - own.length), floor)];
     }
-    const answered = k => { // did a teammate kill the killer within 5 seconds?
+    const metres = (from, list) => list.map(([x, y]) => Math.round(Math.hypot(x - from[0], y - from[1]) / map.k)).sort((a, b) => a - b);
+    const answered = (k, mine) => { // did a teammate kill the killer within 5 seconds?
       const after = kills.filter(o => o.part === k.part && o.victim !== mine && o.first >= k.first && o.first - k.first <= 5.5 && o !== k);
       if (after.some(o => k.rows.some(r => search(padded(o.rows[0].name, 2), r.text, Math.max(0, r.edge - 480), r.edge - o.rows[0].name.w - 14).v > 0.82))) return true;
       return videos[k.part].duration - k.first > 5.5 ? false : null;
     };
-    const floor = map.v > 0.6 ? near(shape) : null, moments = [];
-    for (const [i, { kind, k }] of found.entries()) {
-      tell(0.93 + 0.07 * i / found.length, "Finding where you stood");
-      const cam = cams[k.part], length = videos[k.part].duration; let a = Math.max(0, k.first - STEP), b = k.first;
-      if (k.first < 0.2) b = a = k.first; // it was already there when the recording began
-      while (b - a > 0.2) { const m = (a + b) / 2; await cam.seek(m); if (feed(cam.part("feed")).some(r => r.victim === k.victim && sameName(r.name, k.rows[0].name) > 0.66)) b = m; else a = m; }
-      let spot = null, facts = null;
-      await cam.seek(b + 0.15); // the numbers right after it, and then the one who just died counts as alive again
-      if (card(cam.part("card"))) { const [l, r] = alive(cam.part("bars")), us = (mine === 1 ? l : r) + (kind === "death"), them = (mine === 1 ? r : l) + (kind === "kill"); if (us >= 1 && us <= 5 && them <= 5 && us + them > 1) facts = { us, them, post: planted(cam.part("clock")) }; }
-      if (floor && b > 0.3) for (const back of [0.35, 0.7, 1.1, 1.6, 2.2]) { if (b - back < 0) break; await cam.seek(b - back); const c = card(cam.part("card")); if (!c || sameName(c.name, big) < 0.7) continue; const mini = cam.part("map"), r = ring(mini, floor);
-        if (r.v > 0.43) { spot = toWorld(map, r.x, r.y, floors[map.name]); if (spot) { if (facts) for (const [name, green, most] of [["mates", mine === 1, facts.us - 1], ["foes", mine !== 1, facts.them]]) facts[name] = people(mini, green, most, floor).map(([x, y]) => Math.round(Math.hypot(x - r.x, y - r.y) / map.k)).sort((a, b) => a - b); break; } } }
-      const votes = looks.filter(l => l.spike && (l.part < k.part || (l.part === k.part && l.t <= b + 1))).slice(-7), later = looks.filter(l => l.spike && !(l.part < k.part || (l.part === k.part && l.t <= b + 1))).slice(0, 5), sum = (votes.length ? votes : later).reduce((n, l) => n + l.spike, 0), left = mine === 1 ? -1 : 1;
-      moments.push({ kind, part: k.part, t: Math.round(Math.min(b, length) * 10) / 10, side: sum && Math.sign(sum) === left ? "attacker" : "defender", x: spot?.[0], y: spot?.[1], ...facts, traded: kind === "death" ? answered(k) : undefined });
+    const sideAt = (part, t, mine) => {
+      const before = l => l.part < part || (l.part === part && l.t <= t + 1), votes = looks.filter(l => l.spike && before(l)).slice(-7), later = looks.filter(l => l.spike && !before(l)).slice(0, 5), sum = (votes.length ? votes : later).reduce((n, l) => n + l.spike, 0);
+      return sum && Math.sign(sum) === (green(mine) ? -1 : 1) ? "attacker" : "defender";
+    };
+
+    // ---- one player's kills and deaths. who: { team, names: pictures to look for, sure: how alike they must be, card: their name on the card, if the camera followed them }
+    async function of(who, say) {
+      const mine = who.team, found = [], moments = [], marks = new Map(kills.map(k => [k, match(k, who.names, mine)]));
+      let sure = who.sure;
+      const clear = who.card && kills.reduce((a, k) => marks.get(k)[0] > (a ? marks.get(a)[0] : 0.8) ? k : a, null); // once the player has died, the feed itself shows the name at the right size
+      if (clear) { sure = 0.8; for (const k of kills) { const [d, v] = match(k, [padded(clear.rows[0].name, 2)], mine), m = marks.get(k); marks.set(k, [Math.max(d, m[0]), Math.max(v, m[1])]); } }
+      for (const k of kills) { const [d, v] = marks.get(k); if (Math.max(d, v) > sure) {
+        const kind = d >= v ? "death" : "kill", again = found.find(f => f.kind === kind && f.k.part === k.part && k.first - f.k.last < 6 && (kind === "death" || sameName(f.k.rows[0].name, k.rows[0].name) > 0.5)); // the same row, read badly for a moment
+        if (!again) found.push({ kind, k });
+      } }
+      for (const [i, { kind, k }] of found.entries()) {
+        say(i / found.length);
+        const cam = cams[k.part], length = videos[k.part].duration; let a = Math.max(0, k.first - STEP), b = k.first;
+        if (k.first < 0.2) b = a = k.first; // it was already there when the recording began
+        while (b - a > 0.2) { const m = (a + b) / 2; await cam.seek(m); if (feed(cam.part("feed")).some(r => r.victim === k.victim && sameName(r.name, k.rows[0].name) > 0.66)) b = m; else a = m; }
+        let spot = null, facts = null, at = null;
+        await cam.seek(b + 0.15); // the numbers right after it, and then the one who just died counts as alive again
+        if (k.first >= 0.2 && card(cam.part("card"))) { const [l, r] = sides(cam.part("bars"), mine), us = l + (kind === "death"), them = r + (kind === "kill"); if (us >= 1 && us <= 5 && them <= 5 && them > 0) facts = { us, them, post: planted(cam.part("clock")) }; }
+        const around = (mini, from) => { spot = toWorld(map, ...from, floors[map.name]); at = from; if (spot && facts) facts.foes = metres(from, people(mini, !green(mine), facts.them, floor)); };
+        if (floor && who.card) for (const back of [0.35, 0.7, 1.1, 1.6, 2.2]) {
+          if (b - back < 0) break;
+          await cam.seek(b - back);
+          const c = card(cam.part("card")); if (!c || sameName(c.name, who.card) < 0.7) continue;
+          const mini = cam.part("map"), r = ring(mini, floor); if (r.v <= 0.43) continue;
+          around(mini, [r.x, r.y]); if (spot) { if (facts) facts.mates = metres(at, people(mini, green(mine), facts.us - 1, floor)); break; }
+        }
+        if (spot && facts && kind === "death" && b > 5.5) { // did they hold a place, or walk into it?
+          const way = [at];
+          for (const back of [1.5, 2.7, 3.9, 5.1]) { await cam.seek(b - back); const c = card(cam.part("card")); if (!c || sameName(c.name, who.card) < 0.7) break; const r = ring(cam.part("map"), floor), last = way.at(-1); if (r.v > 0.43 && Math.hypot(r.x - last[0], r.y - last[1]) / map.k < 14 * (way.length > 1 ? 1 : 1.5)) way.push([r.x, r.y]); }
+          if (way.length >= 4) facts.walked = Math.round(way.slice(1).reduce((n, p, i) => n + Math.hypot(p[0] - way[i][0], p[1] - way[i][1]), 0) / map.k);
+        }
+        if (floor && !spot && facts && kind === "death" && green(mine) && b > 0.3) { // nobody followed them: look for the X where they fell
+          let before = null, team = null;
+          for (let back = 0.1; back < 2.1 && b - back > 0 && !before; back += 0.2) { await cam.seek(b - back); if (sides(cam.part("bars"), mine)[0] >= facts.us) { await cam.seek(b - back - 0.4); before = cam.part("map"); team = await spots(cam, mine, facts.us); } }
+          for (const on of before ? [0.15, 0.7, 1.4] : []) {
+            await cam.seek(Math.min(length - 0.05, b + on));
+            const x = cross(before, cam.part("map")); if (x.v < 0.5 || !team.some(p => Math.hypot(p[0] - x.x, p[1] - x.y) < 14)) continue; // and somebody of that team stood there
+            around(before, [x.x, x.y]);
+            if (spot) { const own = team.reduce((a, p, j) => Math.hypot(p[0] - at[0], p[1] - at[1]) < Math.hypot(team[a][0] - at[0], team[a][1] - at[1]) ? j : a, 0); facts.mates = metres(at, team.filter((p, j) => j !== own || Math.hypot(p[0] - at[0], p[1] - at[1]) > 7)).slice(0, facts.us - 1); }
+            break;
+          }
+        }
+        moments.push({ kind, part: k.part, t: Math.round(Math.min(b, length) * 10) / 10, side: sideAt(k.part, b, mine), x: spot?.[0], y: spot?.[1], ...facts, traded: kind === "death" ? answered(k, mine) : undefined });
+      }
+      for (const m of moments) { // did somebody fight again from the same place right after a kill?
+        const own = moments.filter(o => o.kind === "kill" && o.part === m.part && o.t < m.t && m.t - o.t < 15 && o.x !== undefined).at(-1);
+        if (own && m.x !== undefined) { m.after = Math.round((m.t - own.t) * 10) / 10; m.moved = Math.round(Math.hypot(own.x - m.x, own.y - m.y) / 10) / 10; }
+      }
+      return moments;
     }
-    for (const m of moments) { // did somebody fight again from the same place right after a kill?
-      const own = moments.filter(o => o.kind === "kill" && o.part === m.part && o.t < m.t && m.t - o.t < 15 && o.x !== undefined).at(-1);
-      if (own && m.x !== undefined) { m.after = Math.round((m.t - own.t) * 10) / 10; m.moved = Math.round(Math.hypot(own.x - m.x, own.y - m.y) / 10) / 10; }
+    const teamOf = i => { const n = [0, 0, 0]; looks.forEach(l => { if (l.who === i) n[l.team]++; }); return n[1] >= n[2] ? 1 : 2; };
+    // everybody who can be chosen: the players the camera followed, and everybody who died in the kill feed
+    const everyone = seen.map((p, i) => ({ team: teamOf(i), names: shrunk(p.name), sure: 0.74, name: p.name, card: p.name, picture: p.picture, followed: true, n: p.n }));
+    for (const p of players) { const same = everyone.find(e => e.card && e.team === p.team && sameName(e.card, p.name) > 0.6); if (same) { same.names.push(padded(p.name, 2)); same.sure = 0.8; same.fed = true; continue; } everyone.push({ team: p.team, names: [padded(p.name, 2)], sure: 0.82, name: p.name, card: null, picture: p.picture, followed: false, n: 0 }); }
+    for (let i = everyone.length - 1; i > 0; i--) { // the same card seen in front of a bright wall counts once
+      const p = everyone[i], twin = p.followed && everyone.findIndex((e, j) => j < i && e.followed && e.team === p.team && sameName(e.card, p.card) > 0.45);
+      if (twin !== false && twin >= 0) { everyone[twin].n += p.n; if (p.n > seen[twin].n) { const keep = everyone[twin].n; everyone[twin] = { ...p, n: keep }; } everyone.splice(i, 1); }
     }
-    for (const v of videos) { URL.revokeObjectURL(v.src); v.removeAttribute("src"); v.load(); }
-    return { ok: true, map: map.v > 0.6 && map.v - map.second > 0.03 ? map.name : null, turns: map.turn, name: seen[me].picture, moments, all: kills.length, debug: { map, people: seen.map(p => p.n), kills: kills.map(k => [k.part, +k.first.toFixed(1), k.victim, k.killer, +k.death.toFixed(2), +k.kill.toFixed(2)]), spikes: looks.map(l => l.spike) } };
+    // who it is about: the name chosen last time if it is here, otherwise the player the camera followed most
+    const alikeMe = everyone.map(p => mine ? sameName(unpack(mine), p.name) : 0), known_ = alikeMe.indexOf(Math.max(...alikeMe));
+    const me = mine && alikeMe[known_] > 0.6 ? known_ : everyone.reduce((a, p, i) => p.n > everyone[a].n ? i : a, 0);
+    const moments = await of(everyone[me], p => tell(0.93 + 0.07 * p, "Finding where you stood"));
+    return {
+      ok: true, map: known ? map.name : null, turns: map.turn, name: everyone[me].picture, me, moments, all: kills.length,
+      players: everyone.map(({ name, picture, team, followed }) => ({ name: pack(name), picture, team, followed })), of: (i, say = () => {}) => of(everyone[i], say),
+      close() { for (const v of videos) { URL.revokeObjectURL(v.src); v.removeAttribute("src"); v.load(); } },
+      async facts(m, i) { // for a fight marked by hand: who was alive, and how far away
+        if (!floor) return {};
+        const mine = everyone[i].team, cam = cams[m.part || 0];
+        await cam.seek(m.t);
+        if (!card(cam.part("card"))) return {};
+        const [l, them] = sides(cam.part("bars"), mine), spot = toMini(map, m.x, m.y), r = await ringTeam(cam, cam.part("map")), here = r && everyone[i].card && sameName(r.name, everyone[i].card) > 0.7; // still standing in this picture?
+        const us = l + (m.kind === "death" && !here && l < 5 ? 1 : 0);
+        if (us < 1 || us + them < 2 || m.kind === "death" && them < 1) return {};
+        const mini = cam.part("map"), mates = people(mini, green(mine), us - 1, floor).concat(r && !here && r.team === mine ? [r.at] : []);
+        return { us, them, post: planted(cam.part("clock")), mates: metres(spot, mates).slice(0, us - 1), foes: metres(spot, people(mini, !green(mine), them, floor)), traded: null };
+      },
+      debug: { map, people: seen.map(p => p.n), kills: kills.map(k => [k.part, +k.first.toFixed(1), k.victim, k.killer]) },
+    };
   }
+  const toMini = (f, x, y) => { const [u, v] = TURNS[f.turn](x / 100, y / 100); return [u * f.k + f.tx, v * f.k + f.ty]; };
   function near(shape) { // the floor of the minimap and two pixels around it
     const { w, h, mask } = shape, out = new Uint8Array(w * h);
     for (let y = 3; y < h - 3; y++) for (let x = 3; x < w - 3; x++) { let on = 0; for (let j = -3; j <= 3 && !on; j++) for (let i = -3; i <= 3; i++) if (mask[(y + j) * w + x + i]) { on = 1; break; } out[y * w + x] = on; }
     return out;
   }
-  return { read, parts: { camera, load, feed, search, sameName, padded, ring, card, alive, people, planted } };
+  return { read, parts: { camera, load, feed, search, sameName, padded, ring, card, alive, people, planted, cross } };
 })();

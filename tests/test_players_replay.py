@@ -47,6 +47,12 @@ def test_repeated_deaths_and_reasons(tmp_path):
     assert r["sides"]["attacker"] == {"kills": 0, "deaths": 1}
 
 
+def test_a_fight_without_a_place_still_counts(tmp_path):
+    lost = moment(t=5) | {"x": None, "y": None, "us": 4, "them": 5, "mates": [], "foes": []}
+    r = review(Players(store(tmp_path)), {"map": "haven", "moments": json.dumps([lost, lost, moment(t=50)])})
+    assert r["deaths"] == 3 and r["repeats"] == [] and r["moments"][0]["where"] == ""
+
+
 def test_bad_input_is_refused(tmp_path):
     p = Players(store(tmp_path))
     assert clean("not json") is None and clean('[{"kind": "death"}]') is None and clean("5") is None

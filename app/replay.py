@@ -1,7 +1,7 @@
 """Insights from a player's own recording, compared with what professionals did.
 
-The player marks where they were for each kill and death. The video itself stays
-in the browser and is never sent here.
+The page reads each kill and death from the recording, or the player marks them.
+The video itself stays in the browser and is never sent here.
 """
 import json
 import math
@@ -18,8 +18,9 @@ def clean(raw):
         rows = json.loads(raw or "[]")
         for m in rows[:100]:
             if m["kind"] in ("kill", "death") and m["side"] in ("attacker", "defender"):
-                x, y, t = float(m["x"]), float(m["y"]), float(m["t"])
-                if all(map(math.isfinite, (x, y, t))):
+                x, y = (None, None) if m.get("x") is None and m.get("us") is not None else (float(m["x"]), float(m["y"]))  # the coach can work without the place
+                t = float(m["t"])
+                if all(math.isfinite(v) for v in (x, y, t) if v is not None):
                     out.append({"kind": m["kind"], "side": m["side"], "x": x, "y": y, "t": t, "why": str(m.get("why", ""))[:20]} | seen(m))
     except (ValueError, TypeError, KeyError):
         return None
@@ -33,7 +34,8 @@ def seen(m):
     near = lambda name: sorted(float(d) for d in (m.get(name) or [])[:5] if 0 <= float(d) < 500)
     after = None if m.get("after") is None else float(m["after"])
     return {"us": min(5, max(1, int(m["us"]))), "them": min(5, max(0, int(m["them"]))), "post": bool(m.get("post")), "mates": near("mates"), "foes": near("foes"),
-            "traded": None if m.get("traded") is None else bool(m["traded"]), "after": after, "moved": float(m.get("moved") or 0) if after is not None else 99, "sure": True}
+            "traded": None if m.get("traded") is None else bool(m["traded"]), "after": after, "moved": float(m.get("moved") or 0) if after is not None else 99, "sure": True,
+            "walked": None if m.get("walked") is None else min(60.0, max(0.0, float(m["walked"])))}
 
 
 def pros_here(players, map_name, side, x, y):
@@ -56,10 +58,13 @@ def review(players, f, coach=None):
     if moments is None or map_name not in players.store.ground:
         return None
     for m in moments:
+        if m["x"] is None:
+            m["pros"], m["where"] = {"won": 0, "of": 0, "best": None}, ""
+            continue
         m["pros"] = pros_here(players, map_name, m["side"], m["x"], m["y"])
         m["where"] = players.store.where(map_name, m["x"], m["y"])
     deaths = [m for m in moments if m["kind"] == "death"]
-    left, repeats = list(range(len(deaths))), []
+    left, repeats = [i for i, m in enumerate(deaths) if m["x"] is not None], []
     while left:
         def close(i):
             return [j for j in left if deaths[i]["side"] == deaths[j]["side"]
