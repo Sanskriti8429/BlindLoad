@@ -158,6 +158,8 @@ From that:
 
 **Figures.** Every agent always wears the same outfit, so viewers can tell players apart. The outfits are our own inventions and don't copy the game's characters; only their colors are picked to match the agent. What glows on a figure has the color of its side. Players hold the kind of weapon the data says they had: the largest one they carried, or the one they fired in a kill. From far away they are drawn at three times life size so they can be seen.
 
+**Bullets.** A bullet lands at the moment the data gives for the hit, and a player only falls once the last one has landed. Real bullets arrive at once. We let them fly for up to 0.16 seconds, so the eye can follow them.
+
 **Falls.** When a player dies, physics moves the body: joints, gravity, the floor and the walls. The data gives the place, the time, the direction of the shot and the weapon. It doesn't say where the body was hit or how it fell, so the fall itself is only there for the picture. The same kill always falls the same way.
 
 **Picture.** Light is calculated in high dynamic range and fitted to a normal screen. Surfaces, clouds and figures are computed by the app, and no picture files are used. On "Graphics: auto", the app lowers sharpness and soft shade when a computer can't keep up.

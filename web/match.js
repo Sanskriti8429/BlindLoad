@@ -79,6 +79,7 @@ function draw() {
   const time = cut ? cut.t : t;
   if (cut) world?.film(cut.kill, cut.t - cut.kill.t);
   world?.moveActors(positions(time), cut ? REPLAY.pace(cut.t - cut.kill.t) : playing ? speed : t === 0 ? 1 : 0);
+  stageBullets(world, round, time);
   stageSpike(world, round, time);
   if (!world) flat(time);
   $("seek").value = t;
@@ -93,8 +94,9 @@ function noises(a, b) { // the sounds of what happened between two moments
   if (cut && passed(cut.kill.t - 0.55)) Sound.play("whoosh");
   for (const k of round.kills) {
     const mine = cut?.kill === k, volume = cut ? mine ? 1 : 0.4 : 0.55, there = { pan: pan(k.x2, k.y2, k.z2), volume, slow: !!cut };
-    if (passed(k.t)) { Sound.play("shot", { gun: k.gun, pan: pan(k.x, k.y, k.z), volume, slow: !!cut }); Sound.play("hit", there, cut ? 0.16 : 0.05); }
+    if (passed(k.t)) Sound.play("hit", there);
   }
+  for (const h of stageFlights(round)) if (passed(h.from)) Sound.play("shot", { gun: h.gun, pan: pan(h.x, h.y, h.z), volume: (cut ? h.on === cut.kill.victim ? 1 : 0.4 : 0.55) * (h.kill ? 1 : 0.7), slow: !!cut });
   if (!cut) for (const e of round.events) if (passed(e.t) && ["plant", "defuse", "explode"].includes(e.kind)) Sound.play(e.kind);
 }
 function tick(now) {

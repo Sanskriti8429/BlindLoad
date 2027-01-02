@@ -134,7 +134,7 @@ function createWorld(stage) {
   scene.add(stageGroup);
   function actors(list) {
     labels.querySelectorAll(".name, .float").forEach(t => t.remove());
-    floats = []; clearStudy();
+    floats = []; flying = new Map(); clearStudy();
     for (const a of cast.values()) FigureKit.dispose(a.f);
     stageGroup.children.forEach(m => { if (m.userData.ring) { m.geometry.dispose(); m.material.dispose(); } });
     scene.remove(stageGroup);
@@ -277,6 +277,34 @@ function createWorld(stage) {
       return true;
     });
   }
+  // ---- bullets, placed by match time: they stand still when the round is paused, and run backwards with it
+  let flying = new Map();
+  function barrel(e) { // where the shooter's gun ends right now
+    const from = place(e.x, e.y, 1.36 * size, e.z), k = cast.get(e.by);
+    if (k && k.at.distanceTo(from) < 4 * size) { k.f.root.updateWorldMatrix(true, true); FigureKit.muzzle(k.f, from); }
+    return from;
+  }
+  function bullets(list) { // [{ shot, fly: 0 to 1 on its way, gone: 0 to 1 while the trail fades }]
+    const now = new Map();
+    for (const { shot, fly, gone } of list) {
+      const key = shot.id + (filming ? "f" : ""), old = flying.get(key), color = shot.part === "head" ? pierce : fire;
+      const b = old || { from: barrel(shot), slug: new T.Mesh(beamShape, glow({ color: color.clone() })), trail: new T.Mesh(beamShape, glow({ color: color.clone() })) };
+      if (!old) stageGroup.add(b.slug, b.trail);
+      flying.delete(key); now.set(key, b);
+      const to = place(shot.x2, shot.y2, (BODY[shot.part] ?? 1.2) * size, shot.z2), dir = to.sub(b.from), long = Math.max(0.01, dir.length());
+      dir.divideScalar(long);
+      const head = long * fly, tail = Math.max(0, head - Math.min(2.4 * size, long * 0.35)), thick = 0.03 * size;
+      for (const m of [b.slug, b.trail]) m.quaternion.setFromUnitVectors(ALONG, dir);
+      b.slug.visible = fly < 1 && head > 0.01;
+      b.slug.position.copy(b.from).addScaledVector(dir, tail); b.slug.scale.set(Math.max(0.001, head - tail), thick, thick);
+      b.trail.position.copy(b.from); b.trail.scale.set(Math.max(0.001, head), thick * 0.3, thick * 0.3);
+      b.trail.material.color.copy(color).multiplyScalar(0.3 * (1 - gone) ** 1.5);
+    }
+    for (const b of flying.values()) for (const m of [b.slug, b.trail]) { stageGroup.remove(m); m.material.dispose(); }
+    if (flying.size || now.size) wake();
+    flying = now;
+  }
+  const ALONG = new T.Vector3(1, 0, 0);
   // ---- one fight, laid out: every bullet that landed, the nearest teammate and the nearest cover
   let study = null;
   const SIDE = { attacker: new T.Color(2.6, 0.75, 0.25), defender: new T.Color(0.3, 2.1, 1.3) };
@@ -356,24 +384,18 @@ function createWorld(stage) {
   const fire = new T.Color(6, 3.4, 1.2), blood = new T.Color(3.2, 0.5, 0.25);
   // kind: "shot" { killer, victim, x, y, x2, y2 }, "cast" { player, x, y, ax, ay } or "blast" { x, y }
   function spark(kind, e, slow = 1) {
-    if (kind === "shot") {
-      const k = cast.get(e.killer), from = place(e.x, e.y, 1.36 * size, e.z), to = place(e.x2, e.y2, 1.25 * size, e.z2), dir = to.clone().sub(from).normalize();
-      if (k) { k.f.root.updateWorldMatrix(true, true); FigureKit.muzzle(k.f, from); }
-      streak(from, to, fire, 0.34 * slow);
-      flash.position.copy(from); flash.intensity = filming ? 16 : 58 * size * size; flash.userData.fade = 13 / slow;
-      burst(from, 14, fire, 3 * size, 0.05 * size, 0.22 * slow, dir);
+    if (kind === "fire") { // the gun goes off; the bullet itself is drawn by bullets()
+      const from = barrel(e), dir = place(e.x2, e.y2, 1.25 * size, e.z2).sub(from).normalize();
+      flash.position.copy(from); flash.intensity = filming ? 16 : 50 * size * size; flash.userData.fade = 15 / slow;
+      burst(from, 12, fire, 2.8 * size, 0.045 * size, 0.2 * slow, dir);
+    } else if (kind === "shot") { // somebody is killed
+      const from = place(e.x, e.y, 1.36 * size, e.z), to = place(e.x2, e.y2, 1.25 * size, e.z2), dir = to.clone().sub(from).normalize();
       burst(to, 34, blood, 2.6 * size, 0.045 * size, 0.6 * slow, dir);
       const v = cast.get(e.victim);
       if (!filming) ripple(place(e.x2, e.y2, 0, e.z2), blood, 0.9 * slow, 1.5 * size);
       if (v) burst(to, 22, v.color.clone().multiplyScalar(2.6), 1.6 * size, 0.05 * size, 1.1 * slow);
     } else if (kind === "hit") { // e: { by, on, x, y, z, x2, y2, z2, part, damage, gun }
-      const k = cast.get(e.by), from = place(e.x, e.y, 1.36 * size, e.z), to = place(e.x2, e.y2, BODY[e.part] * size, e.z2), dir = to.clone().sub(from).normalize(), head = e.part === "head";
-      if (e.gun) {
-        if (k) { k.f.root.updateWorldMatrix(true, true); FigureKit.muzzle(k.f, from); }
-        streak(from, to, head ? pierce : fire, 0.42 * slow);
-        flash.position.copy(from); flash.intensity = filming ? 12 : 36 * size * size; flash.userData.fade = 16 / slow;
-        burst(from, 8, fire, 2.4 * size, 0.04 * size, 0.18 * slow, dir);
-      }
+      const from = place(e.x, e.y, 1.36 * size, e.z), to = place(e.x2, e.y2, BODY[e.part] * size, e.z2), dir = to.clone().sub(from).normalize(), head = e.part === "head";
       burst(to, head ? 26 : 14, head ? pierce : blood, 2.2 * size, 0.04 * size, 0.5 * slow, dir);
       if (e.damage && (!filming || [e.by, e.on].includes(filming.kill.victim) && (e.on === filming.kill.victim || e.on === filming.kill.killer))) say(`${e.damage}${head ? " head" : e.part === "leg" ? " leg" : ""}`, place(e.x2, e.y2, 0, e.z2), 1.9, head ? "hit head" : "hit", 1.0 * slow);
     } else if (kind === "cast") {
@@ -450,7 +472,7 @@ function createWorld(stage) {
     eye1.y += 1.5 + (step < 3 ? (3 - step) * 0.7 : 0);
     const look1 = b.clone(), body = cast.get(kill.victim)?.f; look1.y += 1.0;
     if (body?.rag && u > 0) look1.lerp(hips.fromArray(body.rag.points, 0).applyMatrix4(body.mesh.matrixWorld).setY(hips.y + 0.35), smooth(u / 0.9)); // keeps the falling body in the picture
-    const e = calm ? (u > 0.1 ? 1 : 0) : smooth((u + 0.02) / Math.min(0.62, 0.34 + far * 0.009)), over = clear ? 0.4 : 5.5;
+    const e = calm ? (u > 0.1 ? 1 : 0) : smooth((u + 0.08) / Math.min(0.46, 0.32 + far * 0.004)), over = clear ? 0.4 : 5.5;
     filming.at.lerpVectors(eye0, eye1, e); filming.at.y += Math.sin(e * Math.PI) * over;
     filming.to.lerpVectors(look0, look1, smooth((u + 0.10) / 0.5));
     if (filming.shake > 0.02 && !calm) { filming.at.y += Math.sin(u * 70) * 0.022 * filming.shake; filming.shake *= 0.86; }
@@ -853,7 +875,7 @@ function createWorld(stage) {
   if (!arena) requestAnimationFrame(() => setTimeout(() => { if (!arena) { setCamera({ target: new T.Vector3(0, 0, 0), radius: 60, polar: 1.50, angle: 0.62 }); stage.classList.remove("arriving"); wake(); } }));
 
   return {
-    canvas, show, update, places, actors, moveActors, onFall: f => { fellDown = f; }, spark, spike, film, endFilm, refit: () => { resize(); }, showStudy, clearStudy, cover, seen: (a, b) => { const p = place(a.x, a.y, 0, a.z), q = place(b.x, b.y, 0, b.z); return sees(p.x, p.z, q.x, q.z, p.y, q.y); },
+    canvas, show, update, places, actors, moveActors, bullets, onFall: f => { fellDown = f; }, spark, spike, film, endFilm, refit: () => { resize(); }, showStudy, clearStudy, cover, seen: (a, b) => { const p = place(a.x, a.y, 0, a.z), q = place(b.x, b.y, 0, b.z); return sees(p.x, p.z, q.x, q.z, p.y, q.y); },
     lookAt: (x, y, z, x2, y2, z2, least = 42) => { const a = place(x, y, 0, z), b = place(x2, y2, 0, z2); fly({ target: a.clone().lerp(b, 0.5), radius: Math.min(homeView().radius, Math.max(least, a.distanceTo(b) * 3.2)), polar: 0.55 }, 900); }, blind, clearBlind, onFloor, across: (x, y, z) => { const p = place(x, y, 1, z).project(camera); return p.z > 1 ? 0 : Math.max(-1, Math.min(1, p.x)); }, // where on the screen something is, from left to right
     clearLine: (x, y, x2, y2) => arena?.sees(y / 100, -x / 100, y2 / 100, -x2 / 100) || false,
     ground: buildGround, place, setCamera, box: () => box,

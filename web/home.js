@@ -25,6 +25,7 @@ function play(dt) {
   const before = t;
   if (chapter === "round" || chapter === "home") { t += dt; if (t > round.length + 1) t = 0; else stageEvents(world, round, before, t); }
   world.moveActors(stageAt(round, t), 1);
+  stageBullets(world, round, t);
   stageSpike(world, round, t);
 }
 function replayLoop(now) { // the kill chapter shows one kill after another
@@ -36,6 +37,7 @@ function replayLoop(now) { // the kill chapter shows one kill after another
   stageEvents(world, round, before, cut.t, 2.6);
   world.film(cut.kill, cut.t - cut.kill.t);
   world.moveActors(stageAt(round, cut.t), REPLAY.pace(u));
+  stageBullets(world, round, cut.t);
   if (cut.t - cut.kill.t > REPLAY.to) nextKill();
   requestAnimationFrame(replayLoop);
 }

@@ -28,10 +28,27 @@ const angle = (dx, dy) => Math.atan2(dx, dy); // from game directions to the way
 // How hard a hit throws the body, in metres a second: our own choice, only for the picture
 const FORCE = { operator: 4.2, marshal: 3.3, outlaw: 3.6, judge: 3.6, bucky: 3.8, shorty: 3.4, sheriff: 2.9, guardian: 2.9, odin: 2.7, ares: 2.4, vandal: 2.6, phantom: 2.4, bulldog: 2.3, spectre: 1.9, stinger: 1.8, classic: 1.6, ghost: 1.8, frenzy: 1.7, bandit: 2.2 };
 
+/* A bullet leaves the gun a moment before its hit, so that it lands exactly when the data says somebody was hit.
+   Real bullets are quicker than this: the flight is only there so the eye can follow it. */
+const flight = (x, y, x2, y2) => Math.min(0.16, 0.07 + Math.hypot(x2 - x, y2 - y) / 100 * 0.003);
+const TRAIL = 0.45; // seconds the line behind a bullet stays visible
+function stageFlights(round) {
+  if (round.flights) return round.flights;
+  const list = (round.hits || []).filter(h => h.gun && h.by !== h.on).map(h => ({ ...h, gun: h.source }));
+  for (const k of round.kills) if (HOLDABLE.has(k.gun)) {
+    const last = list.find(h => h.by === k.killer && h.on === k.victim && Math.abs(h.t - k.t) < 0.06);
+    if (last) { last.kill = k; last.t = k.t; } else list.push({ t: k.t, by: k.killer, on: k.victim, gun: k.gun, part: "body", x: k.x, y: k.y, z: k.z, x2: k.x2, y2: k.y2, z2: k.z2, kill: k });
+  }
+  list.forEach((h, i) => { h.id = i; h.from = h.t - flight(h.x, h.y, h.x2, h.y2); });
+  return round.flights = list.sort((a, b) => a.t - b.t);
+}
+function stageBullets(world, round, time) { // where every bullet is at this moment
+  world?.bullets(stageFlights(round).filter(h => time >= h.from && time < h.t + TRAIL).map(h => ({ shot: h, fly: Math.min(1, (time - h.from) / (h.t - h.from)), gone: Math.max(0, (time - h.t) / TRAIL) })));
+}
 function stageBook(round) { // the shots, hits and abilities of each player, looked up once
   const book = Object.fromEntries(round.players.map(p => [p.id, { shots: [], hurt: [], casts: [] }]));
-  for (const k of round.kills) book[k.killer]?.shots.push(k);
-  for (const h of round.hits || []) { if (h.gun) book[h.by]?.shots.push({ t: h.t, gun: h.source, x: h.x, y: h.y, x2: h.x2, y2: h.y2 }); book[h.on]?.hurt.push(h); }
+  for (const h of stageFlights(round)) book[h.by]?.shots.push(h);
+  for (const h of round.hits || []) book[h.on]?.hurt.push(h);
   for (const c of round.casts) book[c.player]?.casts.push(c);
   for (const b of Object.values(book)) b.shots.sort((a, c) => a.t - c.t);
   return book;
@@ -50,7 +67,7 @@ function stageAt(round, time) {
     // at the shot itself, both stand exactly where the data says
     const pin = (px, py, gap) => { const w = Math.max(0, Math.min(1, (1.0 - gap) / 0.45)); out.x += (px - out.x) * w; out.y += (py - out.y) * w; };
     if (shot) pin(shot.x, shot.y, Math.abs(time - shot.t));
-    if (shot) { out.way = angle(shot.x2 - shot.x, shot.y2 - shot.y); out.aim = 1; if (time >= shot.t) out.shot = time - shot.t; }
+    if (shot) { out.way = angle(shot.x2 - shot.x, shot.y2 - shot.y); out.aim = 1; if (time >= shot.from) out.shot = time - shot.from; }
     else {
       const used = casts.find(c => time >= c.t - 0.35 && time < c.t + 0.7);
       if (used) { if (used.ax || used.ay) out.way = angle(used.ax, used.ay); if (time >= used.t) out.cast = time - used.t; }
@@ -65,6 +82,7 @@ function stageAt(round, time) {
 function stageEvents(world, round, a, b, slow = 1) {
   if (!world) return;
   for (const c of round.casts) if (c.t > a && c.t <= b) world.spark("cast", c);
+  for (const h of stageFlights(round)) if (h.from > a && h.from <= b) world.spark("fire", h, slow);
   for (const h of round.hits || []) if (h.t > a && h.t <= b) world.spark("hit", h, slow);
   for (const k of round.kills) if (k.t > a && k.t <= b) world.spark("shot", k, slow);
   for (const e of round.events) if (e.kind === "explode" && e.t > a && e.t <= b) { const p = round.events.find(q => q.kind === "plant" && q.x !== null); if (p) world.spark("blast", p); }
