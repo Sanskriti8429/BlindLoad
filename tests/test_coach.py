@@ -35,7 +35,7 @@ def league(rounds=260, seed=1):
 
 
 def test_facts_about_a_death():
-    deaths, moments = learn(league(4))
+    deaths, moments, good = learn(league(4))
     e = deaths[0]
     assert (e["us"], e["them"], e["side"], e["after"]) == (5, 5, "defender", None) and len(e["mates"]) == 4 and len(e["foes"]) == 5
     assert e["foes"][0] == 10 and (e["mates"][0] > FAR) == MISTAKES["alone"](e)
@@ -45,7 +45,7 @@ def test_facts_about_a_death():
 def test_learns_that_a_near_teammate_answers():
     c = Coach(league())
     assert c.train()
-    alone = {"us": 5, "them": 5, "side": "defender", "post": False, "mates": [41, 42, 43, 44], "foes": [10, 30, 50, 70, 90], "traded": False, "after": None, "moved": 99, "sure": True}
+    alone = {"us": 5, "them": 5, "side": "defender", "post": False, "mates": [41, 42, 43, 44], "foes": [10, 30, 50, 70, 90], "traded": False, "after": None, "moved": 99, "sure": True, "used": None, "cast": None}
     got = c.explain(alone)
     assert got["trade"] < 0.3 < got["trade_close"] and "alone" in got["wrong"]
     assert 0 <= got["after"] <= 1 and c.win(0, 3, "defender", False) == 0 and c.win(3, 0, "defender", False) == 1
@@ -56,13 +56,29 @@ def test_habits_need_enough_deaths_and_a_clear_difference():
     c = Coach(league())
     c.train()
     def death(t, far, after=None):
-        return {"kind": "death", "t": t, "x": 0, "y": 0, "us": 4, "them": 4, "side": "defender", "post": False, "mates": [40 if far else 5], "foes": [9], "traded": False, "after": after, "moved": 0.5, "sure": True}
+        return {"kind": "death", "t": t, "x": 0, "y": 0, "us": 4, "them": 4, "side": "defender", "post": False, "mates": [40 if far else 5], "foes": [9], "traded": False, "after": after, "moved": 0.5, "sure": True, "used": 1, "cast": 30}
     few = c.review([death(i, True) for i in range(3)])
     assert few["habits"] == [] and not few["enough"]
     many = c.review([death(i * 100, True, 1.5 if i < 9 else None) for i in range(12)])
     assert many["habits"][0]["clear"] and "stayed" in [h["name"] for h in many["habits"]]
     assert "untraded" not in [h["name"] for h in many["habits"]] or "alone" not in [h["name"] for h in many["habits"]]  # the same thing isn't said twice
     assert c.review([{"kind": "death", "t": 1, "x": 0, "y": 0, "side": "defender"}])["deaths"] == 0  # marked by hand: no facts, no guesses
+
+
+def test_abilities_and_kinds_of_kills():
+    store = league(4)
+    store.casts = [{"player_id": "b0", "seconds": 18.5, "x": 0, "y": 0, "round": ("s0", "1", "g", "1", "B")}]
+    deaths, _, good = learn(store)
+    assert (deaths[0]["used"], deaths[0]["cast"]) == (1, 1.5) and MISTAKES["casting"](deaths[0]) and not MISTAKES["unused"](deaths[0])
+    other = next(e for e in deaths if e["round"][3] == "2")
+    assert MISTAKES["unused"](other) and not MISTAKES["casting"](other)
+    assert good[0]["opening"] and not good[1]["opening"]
+    c = Coach(league())
+    c.train()
+    kill = {"kind": "kill", "t": 1, "x": 0, "y": 0, "us": 5, "them": 5, "side": "defender", "post": False, "mates": [], "foes": [], "traded": None, "after": None, "moved": 99, "sure": True, "used": 1, "cast": 3, "trade": False, "head": True}
+    got = c.review([kill, kill | {"us": 4, "them": 3, "used": None, "cast": None, "trade": True, "head": False}])
+    assert got["shape"]["opening"]["n"] == 1 and got["shape"]["setup"] == {"n": 1, "of": 1, "usual": 0.0} and got["shape"]["head"] == {"n": 1, "of": 2} and got["shape"]["trade"]["n"] == 1
+    assert got["won"] > 0
 
 
 def test_too_little_data_means_no_coach():
@@ -83,3 +99,8 @@ def test_facts_from_the_page_are_checked():
 def test_logistic_finds_the_direction():
     m = Logistic().fit([[i] for i in range(40)], [i > 20 for i in range(40)])
     assert m.predict([5])[0] < 0.2 < 0.8 < m.predict([35])[0]
+
+
+def test_ability_habits_are_judged_by_the_role_that_does_it_most():
+    c = Coach(league())
+    assert c.train() and all(c.fair[k] >= c.usual[k] for k in MISTAKES) and c.fair["alone"] == c.usual["alone"]

@@ -16,7 +16,7 @@ def clean(raw):
     out = []
     try:
         rows = json.loads(raw or "[]")
-        for m in rows[:100]:
+        for m in rows[:150]:
             if m["kind"] in ("kill", "death") and m["side"] in ("attacker", "defender"):
                 x, y = (None, None) if m.get("x") is None and m.get("us") is not None else (float(m["x"]), float(m["y"]))  # the coach can work without the place
                 t = float(m["t"])
@@ -35,6 +35,8 @@ def seen(m):
     after = None if m.get("after") is None else float(m["after"])
     return {"us": min(5, max(1, int(m["us"]))), "them": min(5, max(0, int(m["them"]))), "post": bool(m.get("post")), "mates": near("mates"), "foes": near("foes"),
             "traded": None if m.get("traded") is None else bool(m["traded"]), "after": after, "moved": float(m.get("moved") or 0) if after is not None else 99, "sure": True,
+            "used": None if m.get("used") is None else max(0, int(m["used"])), "cast": None if m.get("cast") is None else max(0.0, float(m["cast"])),
+            "trade": bool(m.get("trade")), "head": bool(m.get("head")),
             "walked": None if m.get("walked") is None else min(60.0, max(0.0, float(m["walked"])))}
 
 

@@ -5,7 +5,7 @@
    minimap with the floors we worked out from match data. No pictures from the game are stored here. */
 const Reader = (() => {
   // the parts of a 1920 x 1080 picture: left, top, width, height
-  const BOX = { map: [10, 30, 355, 350], card: [28, 793, 380, 84], feed: [1180, 90, 720, 204], spike: [440, 86, 1050, 46], bars: [440, 66, 1050, 20], clock: [925, 20, 70, 60] };
+  const BOX = { map: [10, 30, 355, 350], card: [28, 793, 380, 84], feed: [1180, 90, 720, 204], spike: [440, 86, 1050, 46], bars: [440, 66, 1050, 20], clock: [925, 20, 70, 60], top: [800, 26, 320, 44], hud: [560, 1000, 780, 60] };
   const STEP = 1.5, EVERY = 39, TALL = 34, TEXT_END = 652, SLOTS = 5; // seconds between looks; the feed's rows; where a victim's name ends
   const limit = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
   const team = (d, i) => { const r = d[i], g = d[i + 1], b = d[i + 2]; return g > r + 30 && g > b + 12 && b > r + 8 ? 1 : r > g + 60 && r > b + 45 ? 2 : 0; }; // 1 green, 2 red
@@ -16,7 +16,7 @@ const Reader = (() => {
     return {
       part(name) { const [x, y, w, h] = BOX[name], k = video.videoWidth / 1920, g = can[name]; g.drawImage(video, x * k, y * k, w * k, h * k, 0, 0, w, h); return g.getImageData(0, 0, w, h); },
       picture(name) { return can[name].canvas.toDataURL(); },
-      cut(name, x, y, w, h) { const c = document.createElement("canvas"); c.width = w; c.height = h; c.getContext("2d").drawImage(can[name].canvas, x, y, w, h, 0, 0, w, h); return c.toDataURL(); },
+      cut(name, x, y, w, h) { const c = document.createElement("canvas"); c.width = w; c.height = h; c.getContext("2d").drawImage(can[name].canvas, x, y, w, h, 0, 0, w, h); return c.toDataURL("image/jpeg", 0.85); },
       seek(t) {
         return new Promise(done => {
           const at = limit(t, 0, Math.max(0, video.duration - 0.05));
@@ -91,6 +91,10 @@ const Reader = (() => {
       if (next[killer] < 14 || killer === victim) { rows.push({ victim, killer: 0, edge, top, text, name: tight(cut(text, Math.max(from, TEXT_END - 190), 6, TEXT_END + 2 - Math.max(from, TEXT_END - 190), 22)) }); continue; }
       rows.push({ victim, killer, edge, top, text, name: tight(cut(text, from, 6, TEXT_END + 2 - from, 22)) });
     }
+    for (const r of rows) { // the killer's portrait, where the row begins
+      const line = x => team(img.data, ((r.top + TALL - 3) * w + x) * 4); let gap = 0, from = r.edge; for (let x = r.edge - 1; x > 0 && gap < 66; x--) if (line(x) === (r.killer || r.victim)) { from = x; gap = 0; } else gap++;
+      r.from = Math.max(0, from - 1); r.head = r.killer ? headshot(r.text, r.edge) : false;
+    }
     return rows.filter(r => r.name);
   }
   const AROUND = Array.from({ length: 32 }, (_, i) => [Math.cos(i / 16 * Math.PI), Math.sin(i / 16 * Math.PI)]);
@@ -161,6 +165,55 @@ const Reader = (() => {
     return best;
   }
 
+  // ---- numbers: the clock, the score, health and bullets. The shapes of the digits come from our own font.
+  let shapes = null;
+  function blobs(d, w, h, tall) { // connected white shapes, from left to right
+    const seen = new Uint8Array(w * h), out = [];
+    for (let i = 0; i < w * h; i++) if (d[i] > 0.5 && !seen[i]) {
+      const stack = [i], b = [1e9, 1e9, -1, -1]; seen[i] = 1;
+      while (stack.length) { const p = stack.pop(), x = p % w, y = (p / w) | 0; b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) { const X = x + k, Y = y + j, q = Y * w + X; if (X >= 0 && Y >= 0 && X < w && Y < h && !seen[q] && d[q] > 0.5) { seen[q] = 1; stack.push(q); } } }
+      if (b[3] - b[1] + 1 >= tall) out.push(b);
+    }
+    return out.sort((a, b) => a[0] - b[0]);
+  }
+  const shape = (d, w, [x0, y0, x1, y1]) => { const s = resize(cut({ w, h: d.length / w, d }, x0, y0, x1 - x0 + 1, y1 - y0 + 1), 8, 12); s.a = (x1 - x0 + 1) / (y1 - y0 + 1); return s; };
+  async function learnDigits() {
+    if (shapes) return;
+    await document.fonts.load("500 60px 'Saira Condensed'");
+    const c = document.createElement("canvas"); c.width = 60; c.height = 80; const g = c.getContext("2d", { willReadFrequently: true });
+    shapes = Array.from({ length: 10 }, (_, n) => { g.fillStyle = "#000"; g.fillRect(0, 0, 60, 80); g.fillStyle = "#fff"; g.font = "500 60px 'Saira Condensed'"; g.fillText(n, 12, 62); const im = g.getImageData(0, 0, 60, 80).data, d = Float32Array.from({ length: 4800 }, (_, i) => im[i * 4] / 255); return shape(d, 60, blobs(d, 60, 80, 20)[0]); });
+  }
+  function digits(img, x0, y0, w, h, tall) { // null when a shape isn't clearly a digit
+    const d = new Float32Array(w * h); let out = "";
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = ((y0 + y) * img.width + x0 + x) * 4; d[y * w + x] = limit((Math.min(img.data[i], img.data[i + 1], img.data[i + 2]) - 185) / 50); }
+    for (const b of blobs(d, w, h, tall)) { const s = shape(d, w, b); let best = 0.5, n = -1; shapes.forEach((t, k) => { const v = alike(s, t, 0, 0) - Math.abs(s.a - t.a) * 0.8; if (v > best) { best = v; n = k; } }); if (n < 0) return null; out += n; }
+    return out || null;
+  }
+  const number = (s, most) => s && s.length < 4 && +s <= most ? +s : null;
+  function scoreboard(img) { // round clock in seconds, and the rounds won by the left and the right team
+    const c = digits(img, 115, 2, 90, 38, 14), clock = c?.length === 3 && +c[1] < 6 && +c[0] < 2 ? c[0] * 60 + +c.slice(1) : null;
+    const l = number(digits(img, 5, 6, 40, 34, 12), 30), r = number(digits(img, 276, 6, 40, 34, 12), 30);
+    return { clock, score: l === null || r === null ? null : [l, r] };
+  }
+  const SLOT = [230, 343, 456, 569]; // C, Q, E and X on the ability bar
+  function hud(img) { // the watched player's health, bullets and the abilities they still have
+    const hp = number(digits(img, 10, 2, 90, 48, 20), 150); if (hp === null) return null;
+    const lit = x => { let n = 0; for (let y = 41; y < 48; y++) { const i = (y * img.width + x) * 4, a = Math.max(img.data[i], img.data[i + 1], img.data[i + 2]), b = Math.min(img.data[i], img.data[i + 1], img.data[i + 2]); n += a > 205 && a - b > 85; } return n >= 4; };
+    const left = SLOT.map(c => { let n = 0, run = 0; for (let x = c - 40; x <= c + 40; x++) { run = lit(x) ? run + 1 : 0; if (run === 7) n++; } return n; });
+    return { hp, ammo: number(digits(img, 702, 2, 68, 46, 20), 200), left };
+  }
+  function headshot(text, edge) { // a small crosshair between the weapon and the victim
+    const on = (x, y) => text.d[y * text.w + x] > 0.5 ? 1 : 0;
+    for (let cx = edge - 30; cx <= edge - 8; cx++) for (let cy = 14; cy <= 19; cy++) {
+      let n = 0, off = 0;
+      for (const k of [6, 7, 8, 9, 10]) n += on(cx, cy - k) + on(cx, cy + k) + on(cx - k, cy) + on(cx + k, cy);
+      for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) off += on(cx + i, cy + j);
+      for (const [i, j] of [[-9, -9], [9, -9], [-9, 9], [9, 9], [-3, -9], [4, -9], [-3, 9], [4, 9]]) off += on(cx + i, cy + j);
+      if (n >= 17 && off <= 1) return true;
+    }
+    return false;
+  }
+
   // ---- which map the minimap shows, and how to get from it to our own map
   function outline(pictures) { // what stays the same while the world behind it moves
     const { width: w, height: h } = pictures[0], mask = new Uint8Array(w * h), v = new Array(pictures.length), mid = [0, 0, 0];
@@ -210,9 +263,11 @@ const Reader = (() => {
   }
 
   /* files: the recordings in order. floors: { map: [[x, y] in metres] }. tell(progress 0..1, text).
-     Answers { ok, reason, map, name: picture of the player's name, moments: [{ kind, t, part, x, y, side, and if seen: us, them, post, mates, foes, traded, after, moved, walked }], turns: how often the minimap is turned,
-     players: everybody who can be chosen, of(i): the moments of one of them, facts(moment, i): what a moment marked by hand is missing } */
+     Answers { ok, reason, map, name: picture of the player's name, moments: [{ kind, t, part, x, y, side, and if seen: us, them, post, mates, foes, traded, trade, after, moved, walked, hp, hurt, shots, left, used, cast, head, photo, clock, n }],
+     rounds: [{ n, won, side, used, had, kills, died }], turns: how often the minimap is turned,
+     players: everybody who can be chosen, of(i): the moments and rounds of one of them, facts(moment, i): what a moment marked by hand is missing } */
   async function read(files, floors, tell, stopped = () => false, mine = null) {
+    await learnDigits();
     const looks = [], seen = [], pictures = [], kills = [], players = []; const videos = []; let long = 0;
     for (const f of files) { const v = await load(f); videos.push(v); long += v.duration; }
     const cams = videos.map(camera);
@@ -225,7 +280,7 @@ const Reader = (() => {
     for (const [part, v] of videos.entries()) for (let t = 0.1; t < v.duration; t += STEP) {
       await cams[part].seek(t);
       if (stopped()) return { ok: false, reason: "stopped" };
-      const c = card(cams[part].part("card")), look = { part, t, team: c?.team || 0, who: -1, spike: spike(cams[part].part("spike")) };
+      const c = card(cams[part].part("card")), look = { part, t, team: c?.team || 0, who: -1, spike: spike(cams[part].part("spike")), ...scoreboard(cams[part].part("top")), hud: c && hud(cams[part].part("hud")) };
       if (c) {
         look.who = seen.findIndex(p => sameName(p.name, c.name) > 0.7);
         if (look.who < 0) { seen.push({ name: c.name, n: 0, picture: cams[part].picture("card") }); look.who = seen.length - 1; }
@@ -235,7 +290,8 @@ const Reader = (() => {
       looks.push(look);
       for (const r of feed(cams[part].part("feed"))) { // one kill stays in the feed for several looks: put them together by the victim's name
         const known = kills.findLast(k => k.part === part && t - k.last < 4.6 && k.victim === r.victim && sameName(k.rows[0].name, r.name) > 0.72);
-        if (known) { known.last = t; if (known.rows.length < 3) known.rows.push(r); } else kills.push({ part, first: t, last: t, victim: r.victim, killer: r.killer, rows: [r] });
+        const photo = () => cams[part].cut("feed", r.from, r.top, BOX.feed[2] - r.from, TALL);
+        if (known) { known.last = t; known.head ||= r.head; if (known.rows.length < 3) { known.rows.push(r); known.photo = photo(); } } else kills.push({ photo: photo(), head: r.head, part, first: t, last: t, victim: r.victim, killer: r.killer, rows: [r] });
         if (r.killer && !players.some(p => p.team === r.victim && sameName(p.name, r.name) > 0.72)) players.push({ team: r.victim, name: r.name, picture: cams[part].cut("feed", r.edge + 4, r.top, BOX.feed[2] - r.edge - 4, TALL) });
       }
       tell((videos.slice(0, part).reduce((n, q) => n + q.duration, 0) + t) / long * 0.9, "Reading the kill feed");
@@ -263,8 +319,33 @@ const Reader = (() => {
       return sum && Math.sign(sum) === (green(mine) ? -1 : 1) ? "attacker" : "defender";
     };
 
+    // ---- the rounds: the clock runs from 1:40, and between rounds there is a short one for buying
+    const rounds = [];
+    for (let part = 0; part < videos.length; part++) {
+      const runs = []; // stretches in which the clock runs without a jump
+      for (const l of looks) if (l.part === part && l.clock !== null) { const zero = l.clock + l.t, last = runs.at(-1); if (last && Math.abs(last.zero - zero) < 2.2) { last.n++; last.end = l.t; last.low = l.clock; } else runs.push({ zero, n: 1, begin: l.t, end: l.t, high: l.clock, low: l.clock }); }
+      const real = runs.filter((r, i) => r.n > 1 || r.high > 95 && runs[i + 1]?.n > 1), live = real.filter(r => r.high > 46);
+      for (const [i, r] of live.entries()) {
+        const start = Math.max(0, r.zero - 100), buy = real.find(b => b.begin > r.end && b.high <= 46), stop = Math.min(buy ? buy.begin : videos[part].duration, live[i + 1] ? live[i + 1].zero - 100 : 1e9), count = {};
+        for (const l of looks) if (l.part === part && l.score && l.t >= start + 1 && l.t < r.end + 1) { const k = l.score.join(); count[k] = (count[k] || 0) + 1; }
+        const score = Object.entries(count).sort((a, b) => b[1] - a[1])[0]?.[0].split(",").map(Number) || null;
+        rounds.push({ part, zero: r.zero - 100, start, stop, score, n: score ? score[0] + score[1] + 1 : null });
+      }
+    }
+    rounds.forEach(r => { // the first later picture with one more round played
+      const sure = {}; for (const l of looks) if (r.score && l.score && l.score[0] + l.score[1] === r.n && l.score[0] >= r.score[0] && l.score[1] >= r.score[1]) { const k = l.score[0] > r.score[0]; sure[k] = (sure[k] || 0) + 1; }
+      r.left = (sure[true] || 0) + (sure[false] || 0) < 2 ? null : (sure[true] || 0) > (sure[false] || 0);
+    }); // did the left team win it?
+    const roundAt = (part, t) => rounds.findLast(r => r.part === part && r.start <= t + 0.5 && t < r.stop + 1);
+
     // ---- one player's kills and deaths. who: { team, names: pictures to look for, sure: how alike they must be, card: their name on the card, if the camera followed them }
     async function of(who, say) {
+      const watched = new Set(seen.map((p, i) => who.card && sameName(p.name, who.card) > 0.45 ? i : -1).filter(i => i >= 0)), bar = looks.filter(l => l.hud && watched.has(l.who)), uses = [];
+      for (let i = 1; i < bar.length; i++) { // an ability was used when one charge less is lit, and stays so
+        const a = bar[i - 1], b = bar[i], after = bar[i + 1], r = roundAt(b.part, b.t);
+        if (a.part !== b.part || b.t - a.t > 6 || !r || a.t < r.start) continue;
+        for (let k = 0; k < 4; k++) { const n = a.hud.left[k] - b.hud.left[k]; if (n > 0 && (!after || after.part !== b.part || after.hud.left[k] <= b.hud.left[k])) uses.push({ part: b.part, a: a.t, t: b.t, key: k, n }); }
+      }
       const mine = who.team, found = [], moments = [], marks = new Map(kills.map(k => [k, match(k, who.names, mine)]));
       let sure = who.sure;
       const clear = who.card && kills.reduce((a, k) => marks.get(k)[0] > (a ? marks.get(a)[0] : 0.8) ? k : a, null); // once the player has died, the feed itself shows the name at the right size
@@ -305,13 +386,34 @@ const Reader = (() => {
             break;
           }
         }
-        moments.push({ kind, part: k.part, t: Math.round(Math.min(b, length) * 10) / 10, side: sideAt(k.part, b, mine), x: spot?.[0], y: spot?.[1], ...facts, traded: kind === "death" ? answered(k, mine) : undefined });
+        const own = {}, r = roundAt(k.part, b);
+        if (who.card && b > 1) { // health, bullets and abilities, a few pictures before and one after
+          const line = [];
+          for (let back = 3.5; back >= -0.1; back -= 0.3) { if (b - back < 0) continue; await cam.seek(b - back); const c = card(cam.part("card")), h = c && sameName(c.name, who.card) > 0.7 && hud(cam.part("hud")); if (h) line.push({ back, ...h }); }
+          if (line.length > 3) {
+            const last = line.at(-1), full = Math.max(...line.slice(0, 4).map(l => l.hp)), hit = line.findIndex((l, i) => i && l.hp < line[i - 1].hp), am = line.map(l => l.ammo).filter(v => v !== null);
+            let shots = 0; for (let i = 1; i < am.length; i++) if (am[i] < am[i - 1] && am[i - 1] - am[i] <= 14) shots += am[i - 1] - am[i];
+            Object.assign(own, { hp: kind === "kill" ? last.hp : full, shots, left: line[0].left });
+            if (kind === "death") own.hurt = hit > 0 ? Math.round((line[hit - 1].back - last.back) * 10) / 10 : 0; // seconds from the first hit to the end
+          }
+          const mineNow = uses.filter(u => r && u.part === k.part && u.a >= r.start - 1 && u.a <= b);
+          if (r && own.left) { own.used = mineNow.reduce((n, u) => n + u.n, 0); const u = mineNow.at(-1); own.cast = u ? Math.max(0, Math.round((b - (u.a + u.t) / 2) * 10) / 10) : null; }
+        }
+        const before = kills.filter(o => o !== k && o.part === k.part && o.victim === mine && o.first <= k.first && k.first - o.first <= 5.5);
+        moments.push({ kind, part: k.part, t: Math.round(Math.min(b, length) * 10) / 10, side: sideAt(k.part, b, mine), x: spot?.[0], y: spot?.[1], ...facts, ...own, photo: k.photo, head: !!k.head, n: r?.n ?? null, clock: r ? Math.max(0, Math.round(b - r.zero)) : null,
+          traded: kind === "death" ? answered(k, mine) : undefined, // and for a kill: did it answer for a teammate?
+          trade: kind === "kill" ? before.some(o => o.rows.some(q => search(padded(k.rows[0].name, 2), q.text, Math.max(0, q.edge - 480), q.edge - k.rows[0].name.w - 14).v > 0.82)) : undefined });
       }
       for (const m of moments) { // did somebody fight again from the same place right after a kill?
         const own = moments.filter(o => o.kind === "kill" && o.part === m.part && o.t < m.t && m.t - o.t < 15 && o.x !== undefined).at(-1);
         if (own && m.x !== undefined) { m.after = Math.round((m.t - own.t) * 10) / 10; m.moved = Math.round(Math.hypot(own.x - m.x, own.y - m.y) / 10) / 10; }
       }
-      return moments;
+      const mineRounds = rounds.map(r => { // round by round: who won, what was used, what was left at the end
+        const inside = bar.filter(l => l.part === r.part && l.t >= r.start && l.t < r.stop), used = [0, 0, 0, 0], had = [0, 1, 2, 3].map(k => Math.max(0, ...inside.slice(0, 4).map(l => l.hud.left[k])));
+        uses.forEach(u => { if (u.part === r.part && u.a >= r.start - 1 && u.t <= r.stop) used[u.key] += u.n; });
+        return { part: r.part, start: Math.round(r.start), n: r.n, won: r.left === null ? null : r.left === green(mine), side: sideAt(r.part, (r.start + r.stop) / 2, mine), seen: inside.length > 5, whole: r.zero >= 0, used, had: had.map((h, k) => Math.max(h, used[k])), kills: moments.filter(m => m.kind === "kill" && m.part === r.part && m.t >= r.start && m.t < r.stop + 1).length, died: moments.some(m => m.kind === "death" && m.part === r.part && m.t >= r.start && m.t < r.stop + 1) };
+      });
+      return { moments, rounds: mineRounds };
     }
     const teamOf = i => { const n = [0, 0, 0]; looks.forEach(l => { if (l.who === i) n[l.team]++; }); return n[1] >= n[2] ? 1 : 2; };
     // everybody who can be chosen: the players the camera followed, and everybody who died in the kill feed
@@ -324,9 +426,9 @@ const Reader = (() => {
     // who it is about: the name chosen last time if it is here, otherwise the player the camera followed most
     const alikeMe = everyone.map(p => mine ? sameName(unpack(mine), p.name) : 0), known_ = alikeMe.indexOf(Math.max(...alikeMe));
     const me = mine && alikeMe[known_] > 0.6 ? known_ : everyone.reduce((a, p, i) => p.n > everyone[a].n ? i : a, 0);
-    const moments = await of(everyone[me], p => tell(0.93 + 0.07 * p, "Finding where you stood"));
+    const first = await of(everyone[me], p => tell(0.93 + 0.07 * p, "Finding where you stood"));
     return {
-      ok: true, map: known ? map.name : null, turns: map.turn, name: everyone[me].picture, me, moments, all: kills.length,
+      ok: true, map: known ? map.name : null, turns: map.turn, name: everyone[me].picture, me, ...first, all: kills.length,
       players: everyone.map(({ name, picture, team, followed }) => ({ name: pack(name), picture, team, followed })), of: (i, say = () => {}) => of(everyone[i], say),
       close() { for (const v of videos) { URL.revokeObjectURL(v.src); v.removeAttribute("src"); v.load(); } },
       async facts(m, i) { // for a fight marked by hand: who was alive, and how far away
@@ -340,7 +442,7 @@ const Reader = (() => {
         const mini = cam.part("map"), mates = people(mini, green(mine), us - 1, floor).concat(r && !here && r.team === mine ? [r.at] : []);
         return { us, them, post: planted(cam.part("clock")), mates: metres(spot, mates).slice(0, us - 1), foes: metres(spot, people(mini, !green(mine), them, floor)), traded: null };
       },
-      debug: { map, people: seen.map(p => p.n), kills: kills.map(k => [k.part, +k.first.toFixed(1), k.victim, k.killer]) },
+      debug: { map, people: seen.map(p => p.n), rounds, kills: kills.map(k => [k.part, +k.first.toFixed(1), k.victim, k.killer, k.head]) },
     };
   }
   const toMini = (f, x, y) => { const [u, v] = TURNS[f.turn](x / 100, y / 100); return [u * f.k + f.tx, v * f.k + f.ty]; };

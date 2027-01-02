@@ -3,6 +3,7 @@
 Two small models are trained on this computer from the loaded matches:
   round chance   how likely a team is to win the round, from who is alive, the side and the spike
   trade chance   how likely a teammate is to kill the killer within 5 seconds, from where everyone stood
+The coach also counts what professionals do with their kills and abilities.
 Both are logistic regressions, so every answer can be explained. The same facts are counted for
 professionals and for the player, and only a clear difference is called a habit.
 """
@@ -14,12 +15,15 @@ from collections import defaultdict
 import numpy as np
 
 from app.match import GUNS, RUN, join_marks
+from app.players import role
 from app.utility import number
 
 TRADE = 5      # seconds in which a teammate has to answer
 FAR = 20       # metres from the nearest teammate that count as alone
 CLOSE = 8      # metres: the distance we advise
 STAY = 2, 3    # moved less than 2 m, within 3 seconds of an own kill
+HANDS = 2      # seconds after an ability in which the gun is often not up yet
+SETUP = 5      # seconds in which an ability still prepares a kill
 ENOUGH = 5     # deaths needed before anything is called a habit
 CAP = 60       # further away than this makes no difference
 
@@ -86,7 +90,15 @@ def crowded(e):
     return None if not e["foes"] else sum(m < FAR for m in e["foes"]) > 1 + sum(m < FAR for m in e["mates"])
 
 
-MISTAKES = {"alone": alone, "untraded": untraded, "stayed": stayed, "ahead": ahead, "first": first, "crowded": crowded}
+def unused(e):  # not one ability in the whole round
+    return None if e["used"] is None else e["used"] == 0
+
+
+def casting(e):  # caught with an ability in the hands instead of the gun
+    return None if e["used"] is None else e["cast"] is not None and e["cast"] <= HANDS
+
+
+MISTAKES = {"unused": unused, "casting": casting, "alone": alone, "untraded": untraded, "stayed": stayed, "ahead": ahead, "first": first, "crowded": crowded}
 
 
 def where_at(marks, t):
@@ -114,7 +126,7 @@ def learn(store):
             casts[c["round"][:4]].append((c["player_id"], c["seconds"], c["x"], c["y"]))
     for key, info in store.rounds.items():
         sides[key[:4]].append(info)
-    deaths, moments = [], []
+    deaths, moments, good = [], [], []
     for key, rows in kills.items():
         two = sides.get(key, [])
         if len(two) != 2 or any(len(i["guns"]) != 5 for i in two):
@@ -134,6 +146,9 @@ def learn(store):
         marks = {p: join_marks(store.tracks.get((*key, p), []), known[p], died.get(p, 1e9) + 0.05) for p in team}
         plant = min((m["t"] for m in store.moments.get(key, []) if m["kind"] == "plant"), default=1e9)
         alive, dead, last = [5, 5], set(), {}
+        throws = defaultdict(list)
+        for p, t, _, _ in casts[key]:
+            throws[p].append(t)
         for r in rows:
             t, a, v = number(r["seconds_into_round"]), r["killer_id"], r["victim_id"]
             if v in dead or v not in team:
@@ -142,22 +157,25 @@ def learn(store):
             moments.append((round_row(alive[0], alive[1], two[0]["side"] == "attacker", t > plant),
                             two[0]["won"] == (two[0]["side"] == "attacker")))
             x, y = number(r["victim_x"]), number(r["victim_y"])
+            if a in team and team[a] != mine and r["weapon"] in GUNS:
+                good.append({"opening": alive == [5, 5], "setup": any(0 <= t - c <= SETUP for c in throws[a]),
+                             "trade": any(q["killer_id"] == v and q["victim_team_id"] == r["killer_team_id"] and 0 <= t - number(q["seconds_into_round"]) <= TRADE for q in rows if q is not r)})
             if a in team and team[a] != mine and r["weapon"] in GUNS and x is not None and y is not None:
                 spots = {p: where_at(marks[p], t) for p in team if p not in dead and p != v and marks[p]}
                 if None not in (number(r["killer_x"]), number(r["killer_y"])):
                     spots[a] = (number(r["killer_x"]), number(r["killer_y"]))
                 far = sorted((math.dist(s, (x, y)) / 100, team[p] == mine) for p, s in spots.items())
-                own = last.get(v)
+                own, before = last.get(v), [c for c in throws[v] if c <= t]
                 deaths.append({
-                    "round": (*key, two[mine]["team"]), "info": two[mine], "side": two[mine]["side"], "us": alive[mine], "them": alive[1 - mine], "post": t > plant,
+                    "round": (*key, two[mine]["team"]), "info": two[mine], "side": two[mine]["side"], "agent": two[mine]["guns"][v][1], "us": alive[mine], "them": alive[1 - mine], "post": t > plant,
                     "mates": [d for d, friend in far if friend], "foes": [d for d, friend in far if not friend], "sure": True,
                     "after": t - own[0] if own else None, "moved": math.dist(own[1:], (x, y)) / 100 if own else 99, "x": x, "y": y,
-                    "traded": any(q["victim_id"] == a and 0 <= number(q["seconds_into_round"]) - t <= TRADE and q["killer_team_id"] == r["victim_team_id"] for q in rows)})
+                    "used": len(before), "cast": t - max(before) if before else None, "traded": any(q["victim_id"] == a and 0 <= number(q["seconds_into_round"]) - t <= TRADE and q["killer_team_id"] == r["victim_team_id"] for q in rows)})
             if a in team and number(r["killer_x"]) is not None and number(r["killer_y"]) is not None:
                 last[a] = (t, number(r["killer_x"]), number(r["killer_y"]))
             dead.add(v)
             alive[mine] -= 1
-    return deaths, moments
+    return deaths, moments, good
 
 
 def count(deaths, test):
@@ -174,13 +192,20 @@ class Coach:
         with self.lock:
             if self.ready:
                 return self.ok
-            self.deaths, moments = learn(self.store)
+            self.deaths, moments, kills = learn(self.store)
             can = [e for e in self.deaths if e["us"] > 1 and e["mates"]]
             self.ok = len(can) >= 200 and len({e["traded"] for e in can}) == 2 and len({bool(m[1]) for m in moments}) == 2
             if self.ok:
                 self.chance = Logistic().fit([m[0] for m in moments], [m[1] for m in moments])
                 self.trade = Logistic().fit([trade_row(e) for e in can], [e["traded"] for e in can])
                 self.usual = {k: (lambda c: c[0] / max(1, c[1]))(count(self.deaths, f)) for k, f in MISTAKES.items()}
+                self.fair = dict(self.usual)  # some agents use abilities far less often than others, and we don't know the player's agent
+                for k in ("unused", "casting"):
+                    for who in {role(e["agent"]) for e in self.deaths}:
+                        n, of = count([e for e in self.deaths if role(e["agent"]) == who], MISTAKES[k])
+                        if of >= 200:
+                            self.fair[k] = max(self.fair[k], n / of)
+                self.style = {k: sum(e[k] for e in kills) / max(1, len(kills)) for k in ("opening", "trade", "setup")}
                 self.size = {"deaths": len(self.deaths), "rounds": len({e["round"][:4] for e in self.deaths}), "matches": len({e["round"][0] for e in self.deaths})}
             self.ready = True
             return self.ok
@@ -223,7 +248,8 @@ class Coach:
             usual = self.usual[name]
             if of < ENOUGH:
                 continue
-            luck = sum(math.comb(of, k) * usual**k * (1 - usual)**(of - k) for k in range(n, of + 1))  # how often a pro would get here by chance
+            fair = self.fair[name]
+            luck = sum(math.comb(of, k) * fair**k * (1 - fair)**(of - k) for k in range(n, of + 1))  # how often a pro would get here by chance
             mine = [m for m in deaths if test(m)]
             row = {"name": name, "n": n, "of": of, "usual": round(usual, 3), "times": [m["t"] for m in mine],
                    "cost": round(sum(m["coach"].get("gain", 0) if name in ("alone", "untraded") else m["coach"]["cost"] * max(0, 1 - usual * of / max(n, 1)) for m in mine), 3)}
@@ -235,8 +261,12 @@ class Coach:
             habits = [h for h in habits if h["name"] != "untraded"]
         habits.sort(key=lambda h: (h["clear"], h["cost"]), reverse=True)
         kills = [m for m in full if "swing" in m]
+        for m in kills:
+            m["opening"], m["setup"] = m["us"] == m["them"] == 5, None if m["used"] is None else m["cast"] is not None and m["cast"] <= SETUP
+        shape = {k: {"n": sum(bool(m[k]) for m in kills), "of": sum(m[k] is not None for m in kills), "usual": round(self.style[k], 3)} for k in ("opening", "trade", "setup")}
         return {"size": self.size, "deaths": len(deaths), "habits": habits[:3], "good": good[:2], "enough": len(deaths) >= ENOUGH, "needed": ENOUGH,
-                "lost": round(sum(m["coach"]["cost"] for m in deaths), 3), "won": round(sum(m["swing"] for m in kills), 3), "kills": len(kills),
+                "lost": round(sum(m["coach"]["cost"] for m in deaths), 3), "won": round(sum(m["swing"] for m in kills), 3), "kills": len(kills), "shape": shape | {"head": {"n": sum(m["head"] for m in kills), "of": len(kills)}},
+                "abilities": dict(zip(("n", "of"), count(deaths, unused))) | {"usual": round(self.usual["unused"], 3)},
                 "best": max(kills, key=lambda m: m["swing"], default=None), "worst": max(deaths, key=lambda m: m["coach"].get("gain", 0) or m["coach"]["cost"] / 50, default=None)}
 
     def team_habit(self, team, map_name, league):

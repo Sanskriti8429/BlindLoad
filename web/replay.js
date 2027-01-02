@@ -10,7 +10,7 @@ const FIX = {
 let options, name = "", map = "", floor = [], side = "defender", moments = [], waiting = null, report = null, focus = null;
 const video = $("video"), clock2 = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 
-let files = [], part = 0, turns = 0, me = null, session = null; // several recordings can belong to one match
+let files = [], part = 0, turns = 0, me = null, session = null, rounds = [], tab = "coach"; // several recordings can belong to one match
 
 // ---- 1. the recordings, which are opened here and never sent anywhere
 async function open(list) {
@@ -19,10 +19,10 @@ async function open(list) {
   files = chosen.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   $("add-problem").textContent = "";
   name = files.map(f => `${f.name}|${f.size}`).join("|");
-  const saved = store.get("replay4:" + name);
+  const saved = store.get("replay5:" + name);
   $("add").hidden = true;
-  session?.close?.(); session = null; me = null;
-  if (saved && options.thumbs[saved.map]) { ({ moments, side, me = null } = saved); turns = saved.turns || 0; await begin(saved.map); if (me) await coachMe(); return; }
+  session?.close?.(); session = null; me = null; rounds = []; tab = "coach";
+  if (saved && options.thumbs[saved.map]) { ({ moments, side, me = null, rounds = [] } = saved); turns = saved.turns || 0; await begin(saved.map); if (me) await coachMe(); return; }
   moments = [];
   const answer = await readAll();
   if (answer.ok && answer.map) { await found(answer); return; }
@@ -35,18 +35,19 @@ async function open(list) {
 }
 async function found(answer) { // the recording could be read: show what was found
   session = answer; turns = answer.turns; // the map lies the way the minimap does in the video
-  take(answer.moments, answer.me);
+  take(answer, answer.me);
   await begin(answer.map);
   await coachMe();
 }
 async function coachMe() { // nothing to mark and nothing to press: the report is already there
-  $("work").classList.add("auto");
+  $("work").classList.add("auto"); document.querySelector(".film").append(document.querySelector(".mini"));
   waiting = report = null;
   $("report").replaceChildren();
   tellFound();
   await analyse();
 }
-function take(list, i) { // the moments of one player; what was marked by hand stays
+function take({ moments: list, rounds: all }, i) {
+  rounds = all; // the moments of one player; what was marked by hand stays
   me = { i, picture: session.players[i].picture, followed: session.players[i].followed };
   moments = [...moments.filter(m => !m.found), ...list.map(m => ({ ...m, why: "", found: true }))].sort((a, b) => (a.part || 0) - (b.part || 0) || a.t - b.t);
   side = moments[0]?.side || side;
@@ -116,7 +117,7 @@ async function begin(m) {
   setSide(side);
   refresh();
 }
-const save = () => store.set("replay4:" + name, { map, side, moments, turns, me });
+const save = () => store.set("replay5:" + name, { map, side, moments, turns, me, rounds });
 
 function setSide(s) {
   side = s;
@@ -210,7 +211,12 @@ function refresh() {
 function clip(parent, m) { // m: a moment, or its time as the server knows it
   const at = typeof m === "number" ? { part: Math.floor(m / LONG), t: m % LONG } : m, b = make(parent, "button", "", `Watch ${at_(at)}`);
   b.type = "button";
-  b.onclick = () => { endReview(); const go = () => { video.currentTime = Math.max(0, at.t - 5); video.play(); }; if ((at.part || 0) === part) go(); else { show(at.part || 0); video.onloadedmetadata = () => { video.onloadedmetadata = null; go(); }; } };
+  b.onclick = () => jump(at);
+}
+function jump(at) { // five seconds before it
+  endReview();
+  const go = () => { video.currentTime = Math.max(0, at.t - 5); video.play(); };
+  if ((at.part || 0) === part) go(); else { show(at.part || 0); video.onloadedmetadata = () => { video.onloadedmetadata = null; go(); }; }
 }
 const LONG = 100000; // the server only knows one time, so the clip's number goes in front
 
@@ -239,6 +245,8 @@ function draw() {
 // ---- 3. what to fix
 // The coach's words for each mistake: what it is, what to do, and what to practise in the next match
 const COACH = {
+  unused: ["You die before using your abilities", "before you had used a single ability that round", "Use your first ability before your first fight: to look, to block a view, or to slow them down.", "Use at least one ability in every round before you fight."],
+  casting: ["You're caught with an ability in your hands", "within 2 seconds of using an ability", "Use abilities from behind a wall, get your gun up, and only then step out.", "Ability first, gun up, then step out."],
   alone: ["You fight too far from your team", "than 20 metres from your nearest teammate", "Before you look round a corner, check the minimap. If nobody is within about 8 metres, wait two seconds or go back.", "Stay within 8 metres of one teammate in every round."],
   untraded: ["Nobody answers when you die", "without a teammate killing your killer within 5 seconds", "Say where you're about to fight before you do it, and fight where a teammate can see the same enemy.", "Tell your team \"I'm going in\" before every fight."],
   stayed: ["You stay after a kill", "within 3 seconds of your own kill, from the same spot", "After a kill, move behind cover at once. The next enemy already knows where you are.", "After every kill, move before you shoot again."],
@@ -246,18 +254,44 @@ const COACH = {
   first: ["You're often the first to die", "as the first player of the round", "Use an ability before you show yourself, or let a teammate go first and answer for them.", "Let an ability go in before you do."],
   crowded: ["You fight too many at once", "with more enemies than teammates around you", "When two or more enemies are close, fall back and hold one narrow angle.", "Count the enemies you hear. More than one means fall back."],
 };
-const WELL = { alone: "You stay close to your team", untraded: "Your team answers your deaths", stayed: "You move after a kill", ahead: "You protect a lead", first: "You rarely die first", crowded: "You avoid being surrounded" };
+const WELL = { unused: "You use your abilities before you die", casting: "You have your gun ready in fights", alone: "You stay close to your team", untraded: "Your team answers your deaths", stayed: "You move after a kill", ahead: "You protect a lead", first: "You rarely die first", crowded: "You avoid being surrounded" };
 const points = v => Math.round(Math.abs(v) * 100);
-function advice(e) { // one death: the two reasons that matter most, and what to do instead
+const KEYS = ["C", "Q", "E", "ultimate"], ready = m => (m.own?.left || []).flatMap((n, k) => n > 0 ? [KEYS[k]] : []), both = list => list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}` : list[0];
+function advice(e) { // one death: the reasons that matter most, and what to do instead
   const c = e.coach, w = new Set(c.wrong), near = (e.foes || []).filter(d => d <= 30).length, out = [];
   if (w.has("stayed")) out.push(`You had a kill ${plural(Math.max(1, Math.round(e.after)), "second")} earlier and fought again from the same spot. Move first.`);
+  if (w.has("casting")) out.push("You had just used an ability, so your gun may not have been ready. Use it from behind a wall, then step out.");
   if (e.walked >= 8 && near) out.push(`You moved ${e.walked} metres in the last 5 seconds with ${near > 1 ? `${near} enemies` : "an enemy"} close by. ${e.side === "defender" ? "Hold your spot and let them come to you." : "Let an ability or a teammate go in first."}`);
   if (c.mate !== undefined && w.has("alone")) out.push(`Your nearest teammate was ${c.mate} metres away, so a trade was only ${points(c.trade)}% likely. With someone within 8 metres it's ${points(c.trade_close)}%.`);
   else if (w.has("crowded")) out.push("There were more enemies than teammates around you. Fall back and make them come one at a time.");
   else if (c.mate !== undefined && c.traded === false) out.push(`A teammate was ${c.mate} metres away, but nobody answered. Say where you're fighting, so they can look at the same enemy.`);
+  if (w.has("unused") && ready(e).length) out.push(`You still had your ${both(ready(e))} and hadn't used any ability this round.`);
   if (c.traded) out.push("A teammate killed your killer right away, so this death cost your team little. That's good team play.");
   if (!out.length) out.push(e.us === 1 ? "You were the last one alive, so there was nobody to help. Use the time you have and fight them one by one." : "Nothing stands out in the numbers. Watch the clip for your aim and crosshair.");
-  return out.slice(0, 2).join(" ");
+  return out.slice(0, 3).join(" ");
+}
+const left_ = m => m.own?.clock == null ? "" : m.post ? "after the plant" : m.own.clock <= 100 ? `${clock2(100 - m.own.clock)} left` : "", title_ = m => [m.own?.n ? `Round ${m.own.n}` : "", left_(m)].filter(Boolean).join(", ");
+function praise(m) { // what one kill teaches
+  const o = m.own || {};
+  if (o.hp <= 40) return `You came out with only ${o.hp} health. Fall back now and let a teammate take the next fight.`;
+  if (m.setup) return "Ability first, then the fight. Do this more often.";
+  if (m.trade) return "You were close enough to answer for your teammate. Keep that distance.";
+  if (m.opening) return "First kill of the round. Now stay alive and let your team use the extra player.";
+  if (o.shots >= 15) return `It took ${o.shots} bullets. Stand still and shoot in short bursts.`;
+  return "";
+}
+function facts(m) { // what the picture showed, in short pieces
+  const o = m.own || {}, out = [];
+  if (m.kind === "kill") {
+    if (m.opening) out.push("Opening kill"); if (m.trade) out.push("Answered for a teammate"); if (o.head) out.push("Headshot"); if (m.setup) out.push("Right after your ability");
+    if (Number.isFinite(o.hp)) out.push(`${o.hp} health left`); if (o.shots) out.push(plural(o.shots, "bullet"));
+  } else {
+    if (o.head) out.push("Headshot");
+    if (o.hurt !== undefined) out.push(o.hurt <= 0.3 ? "Dead at once, no time to react" : `${o.hurt} seconds from the first hit`);
+    if (o.shots !== undefined) out.push(o.shots ? `You fired ${plural(o.shots, "bullet")}` : "You didn't fire");
+    if (o.left) out.push(ready(m).length ? `Not used: ${both(ready(m))}` : "Nothing left to use");
+  }
+  return out;
 }
 const scene = m => `${m.us} against ${m.them}, ${m.side === "defender" ? "defending" : "attacking"}${m.post ? ", spike planted" : ""}`;
 const fell = m => `Your team's chance to win the round fell from ${points(m.coach.before)}% to ${points(m.coach.after)}%`;
@@ -265,9 +299,10 @@ const worst = () => report.moments.filter(m => m.coach).sort((a, b) => (b.coach.
 
 // ---- the review that plays by itself: every important death, then the best kill, with the coach's words
 let tour = null;
-function playReview() {
-  const list = worst().slice(0, 6).sort((a, b) => a.t - b.t).map(m => ({ t: m.t, what: scene(m), say: `${fell(m)}. ${advice(m)}`, focus: m, death: true })), best = report.coach?.best;
-  if (best) list.push({ t: best.t, what: "Your best kill", say: `It raised your team's chance to win the round by ${points(best.swing)} points, in a ${best.us} against ${best.them}.`, focus: best });
+function playReview(kills) {
+  const mine = report.moments.filter(m => m.kind === "kill");
+  const list = kills === true ? mine.map(m => ({ t: m.t, what: title_(m) || "Your kill", say: [...facts(m), m.swing ? `Worth ${plural(points(m.swing), "point")} of round chance` : ""].filter(Boolean).map(x => `${x}.`).join(" ") || "A clean kill.", focus: m })) : worst().slice(0, 6).sort((a, b) => a.t - b.t).map(m => ({ t: m.t, what: scene(m), say: `${fell(m)}. ${advice(m)}`, focus: m, death: true })), best = report.coach?.best;
+  if (best && kills !== true) list.push({ t: best.t, what: "Your best kill", say: `It raised your team's chance to win the round by ${points(best.swing)} points, in a ${best.us} against ${best.them}.`, focus: best });
   tour = { list, i: -1, late: 0 };
   $("review").hidden = false;
   next();
@@ -298,31 +333,89 @@ video.addEventListener("timeupdate", () => { // after the death the picture stop
   tour.late = setTimeout(() => tour && next(), 3000 + s.say.length * 65); // long enough to read it
 });
 
+const when = t => at_({ part: Math.floor(t / LONG), t: t % LONG });
 function coaching(box, add, c) {
   if (!c || !c.deaths && !c.kills) return;
-  const talk = make(box, "div", "coach"), when = t => at_({ part: Math.floor(t / LONG), t: t % LONG });
+  const talk = make(box, "div", "coach");
   make(talk, "h3", "", "Your coach");
   const top = c.habits[0], net = c.won - c.lost;
   make(talk, "p", "", `${c.kills ? `Your kills were worth ${points(c.won)} points of round chance and your deaths cost ${points(c.lost)}, so you ${net >= 0 ? "helped" : "cost"} your team ${points(net)} points overall. ` : ""}${!c.enough ? `So far I've seen only ${plural(c.deaths, "death")}, so I can talk about single fights. From ${c.needed} deaths on I find your habits: give me a full match.` : top ? `Work on one thing first: ${COACH[top.name][0].replace(/^You're/, "you're").replace(/^(You|Nobody)/, w => w.toLowerCase())}.` : "No mistake stands out against the pros, so keep doing what you do and work on your aim."}`);
-  if (worst().length || c.best) { const b = make(box, "button", "go", "Play my review"); b.id = "play"; b.type = "button"; b.onclick = playReview; }
+  if (worst().length || c.best) { const b = make(box, "button", "go", "Play my review"); b.id = "play"; b.type = "button"; b.onclick = () => playReview(); }
   for (const h of c.habits) add(COACH[h.name][0], `${h.n} of your ${h.of} deaths came ${h.name === "alone" ? "more " : ""}${COACH[h.name][1]} (${percent(h.n, h.of)}%). For pros it's ${Math.round(h.usual * 100)}%.${h.clear ? "" : " This could still be bad luck, so check it in your next match."}`, COACH[h.name][2], h.times);
   for (const g of c.good) add(WELL[g.name], `Only ${g.n} of your ${g.of} deaths came ${g.name === "alone" ? "more " : ""}${COACH[g.name][1]}. Pros: ${Math.round(g.usual * 100)}%. Keep it up.`);
+  const lesson = worst()[0];
+  if (lesson) { make(box, "h2", "part", worst().length > 1 ? "Your most expensive death" : "Look at this death"); fight(box, lesson, `${fell(lesson)}.`, advice(lesson)); }
+  const all_ = report.moments.filter(m => m.kind === "kill").length, star = report.moments.filter(m => m.kind === "kill" && m.swing).sort((a, b) => b.swing - a.swing)[0];
+  if (star) { make(box, "h2", "part", all_ > 1 ? "Your best kill" : "Your kill"); fight(box, star, `It raised your team's chance to win the round by ${plural(points(star.swing), "point")}.`, praise(star)); }
   if (c.habits.length) { const d = make(box, "div", "fix"); make(d, "h3", "", "For your next match"); const ol = make(d, "ol", "goals"); c.habits.forEach(h => make(ol, "li", "", COACH[h.name][3])); }
-  const deaths = worst().slice(0, 5);
-  if (deaths.length) make(box, "h2", "", deaths.length > 1 ? "Deaths to look at first" : "This death");
-  for (const m of deaths) add(scene(m), `${fell(m)} (${when(m.t)}).`, advice(m), [m.t], m);
-  if (c.best) add("Your best kill", `It raised your team's chance to win the round by ${points(c.best.swing)} points, in a ${c.best.us} against ${c.best.them}.`, "", [c.best.t]);
-  make(box, "p", "note", `The coach is an AI model trained on this computer with ${c.size.deaths.toLocaleString("en")} pro deaths from ${plural(c.size.matches, "match").replace("matchs", "matches")}. It knows numbers, distances, sides and the spike. It can't see aim or hear your team. Pros play as a fixed team, so ranked numbers are often a bit worse.`);
+}
+function fight(box, m, text, tip) { // one kill or death with everything that was read
+  const d = make(box, "div", "fix");
+  make(d, "h3", "", [title_(m), scene(m)].filter(Boolean).join(". "));
+  if (m.own?.photo) { const i = make(d, "img", "row"); i.src = m.own.photo; i.alt = m.kind === "kill" ? "Your kill in the kill feed" : "Your death in the kill feed"; }
+  const list = facts(m); if (list.length) { const ul = make(d, "ul", "bits"); list.forEach(f => make(ul, "li", "", f)); }
+  if (text) make(d, "p", "", text);
+  if (tip) make(d, "p", "try", tip);
+  clip(make(d, "div", "clips"), m.t);
+  if (m.x !== null) d.onpointerenter = () => { focus = m; draw(); };
+}
+function deathsTab(box) {
+  const all = worst();
+  if (!all.length) { make(box, "p", "", "No death was recorded from beginning to end."); return; }
+  if (all.length > 1) make(box, "p", "note", "The ones with the most to learn come first.");
+  for (const m of all) fight(box, m, `${fell(m)}.`, advice(m));
+}
+function killsTab(box, c) {
+  const all = report.moments.filter(m => m.kind === "kill" && m.us);
+  if (!all.length) { make(box, "p", "", "No kill of yours is in this recording."); return; }
+  const s = c?.shape, line = (what, k) => `${s[k].n} of ${s[k].of} ${what}${s[k].usual === undefined || s[k].of < 5 ? "" : ` (${percent(s[k].n, s[k].of)}%, pros ${Math.round(s[k].usual * 100)}%)`}`;
+  const by = {}; all.forEach(m => { if (m.own?.n) by[m.own.n] = (by[m.own.n] || 0) + 1; });
+  const top = Object.entries(by).sort((a, b) => b[1] - a[1])[0];
+  if (s) { const ul = make(box, "ul", "sums"); make(ul, "li", "", line("were headshots", "head")); make(ul, "li", "", `${line("opened the round", "opening")}. Pro teams win 70% of rounds after an opening kill.`); make(ul, "li", "", line("answered for a teammate", "trade")); if (s.setup.of) make(ul, "li", "", line("came within 5 seconds of your own ability", "setup")); if (top?.[1] > 1) make(ul, "li", "", `Best round: ${top[1]} kills in round ${top[0]}`); }
+  const b = make(box, "button", "go", "Play my kills"); b.type = "button"; b.onclick = () => playReview(true);
+  for (const m of all) fight(box, m, m.swing !== undefined ? `It raised your team's chance to win the round by ${plural(points(m.swing), "point")}.` : "", praise(m));
+}
+function abilitiesTab(box, c) {
+  const seen = rounds.filter(r => r.seen);
+  if (!seen.length) { make(box, "p", "", "Abilities can only be read while the camera follows you. Follow yourself in the replay viewer and record again."); return; }
+  const rows = KEYS.map((name, k) => ({ name, had: seen.filter(r => r.had[k] > 0).length, used: seen.filter(r => r.used[k] > 0).length, times: seen.reduce((n, r) => n + r.used[k], 0) })), idle = rows.filter(r => r.had >= 2 && !r.used);
+  for (const r of rows) {
+    const d = make(box, "div", "ability"); make(d, "b", "", r.name === "ultimate" ? "X" : r.name);
+    make(d, "span", "", r.had ? `Used in ${r.used} of the ${plural(r.had, "round")} you had it${r.times > r.used ? `, ${r.times} times in all` : ""}` : r.name === "ultimate" ? "Never ready" : "You never had it");
+    const bar = make(d, "i"); bar.style.setProperty("--part", `${r.had ? r.used / r.had * 100 : 0}%`);
+  }
+  const a = c?.abilities;
+  if (a?.of) make(box, "p", "", `You died without using any ability in ${a.n} of ${plural(a.of, "round")}.${a.of >= 5 ? ` For pros it's ${Math.round(a.usual * 100)}%.` : ` Pros: ${Math.round(a.usual * 100)}% of their deaths.`}`);
+  if (idle.length) make(box, "p", "try", `You had your ${both(idle.map(r => r.name))} ready in ${plural(Math.max(...idle.map(r => r.had)), "round")} and never used ${idle.length > 1 ? "them" : "it"}. Decide at the start of the round where you'll use ${idle.length > 1 ? "them" : "it"}.`);
+  make(box, "p", "note", "Use an ability to prepare a fight, not during it: pros won only 40% of fights within 2 seconds of using one. Abilities placed before the round starts aren't counted.");
+}
+function roundsTab(box) {
+  if (!rounds.length) { make(box, "p", "", "No round could be read from the clock."); return; }
+  const ul = make(box, "ul", "rounds");
+  for (const r of rounds) {
+    const li = make(ul, "li", r.won === null ? "" : r.won ? "won" : "lost"), did = KEYS.flatMap((n, k) => r.used[k] ? [r.used[k] > 1 ? `${n} ${r.used[k]} times` : n] : []);
+    make(li, "b", "", r.n ? `Round ${r.n}` : "Round"); make(li, "span", "", `${r.won === null ? "" : r.won ? "Won, " : "Lost, "}${r.side === "defender" ? "defending" : "attacking"}`);
+    make(li, "span", "", `${plural(r.kills, "kill")}${r.died ? ", died" : ""}`); make(li, "span", "", r.seen ? did.length ? `Used ${both(did)}` : r.whole ? "No ability used" : "No ability seen in the part you recorded" : "");
+    const b = make(li, "button", "", "Watch"); b.type = "button"; b.onclick = () => jump({ part: r.part, t: r.start + 5 });
+  }
 }
 async function analyse() {
   if (report) { endReview(); report = null; refresh(); return; }
   video.pause();
-  const q = moments.filter(m => placed(m) || m.us).map(({ t, part, kind, side: s, x, y, why, us, them, post, mates, foes, traded, after, moved, walked }) => ({ kind, side: s, x, y, t: (part || 0) * LONG + Math.floor(t), why, us, them, post, mates, foes, traded, after, moved, walked }));
+  const sent = moments.filter(m => placed(m) || m.us), q = sent.map(({ t, part, kind, side: s, x, y, why, us, them, post, mates, foes, traded, trade, after, moved, walked, used, cast, head }) => ({ kind, side: s, x, y, t: (part || 0) * LONG + Math.floor(t), why, us, them, post, mates, foes, traded, trade, after, moved, walked, used, cast, head }));
   const res = await fetch("/api/replay?" + new URLSearchParams({ map, moments: JSON.stringify(q) }));
   if (!res.ok) { $("hint").textContent = "That didn't work. Check that the app is still running, then try again."; return; }
   report = await res.json();
-  const box = $("report");
-  box.replaceChildren();
+  if (report.moments.length === sent.length) report.moments.forEach((m, i) => { m.own = sent[i]; });
+  write();
+}
+function write() {
+  const all = $("report"), c = report.coach;
+  all.replaceChildren();
+  const tabs = make(all, "div", "switch tabs"), box = make(all, "div", "tab-body");
+  tabs.setAttribute("role", "group"); tabs.setAttribute("aria-label", "Parts of the report");
+  for (const [id, name] of [["coach", "Coach"], ["deaths", "Deaths"], ["kills", "Kills"], ["abilities", "Abilities"], ["rounds", "Rounds"]]) { const b = make(tabs, "button", "", name); b.type = "button"; b.setAttribute("aria-pressed", tab === id); b.onclick = () => { tab = id; focus = null; write(); }; }
+  if (tab !== "coach") { ({ deaths: deathsTab, kills: killsTab, abilities: abilitiesTab, rounds: roundsTab })[tab](box, c); refresh(); return; }
   const add = (heading, text, tip, times, target) => {
     const d = make(box, "div", "fix");
     make(d, "h3", "", heading);
@@ -349,8 +442,9 @@ async function analyse() {
     const ra = a.kills / (a.kills + a.deaths), rb = b.kills / (b.kills + b.deaths), weak = ra < rb ? "attacking" : "defending";
     if (Math.abs(ra - rb) >= 0.15) add(`Work on ${weak}`, `Attacking: ${plural(a.kills, "kill")}, ${plural(a.deaths, "death")}. Defending: ${plural(b.kills, "kill")}, ${plural(b.deaths, "death")}.`, "Look at those rounds first. That's where you have the most to gain.");
   }
+  if (c) make(box, "p", "note", `The coach is an AI model trained on this computer with ${c.size.deaths.toLocaleString("en")} pro deaths from ${plural(c.size.matches, "match").replace("matchs", "matches")}. It knows numbers, distances, sides, abilities and the spike. It can't see aim or hear your team. Pros play as a fixed team, so ranked numbers are often a bit worse.`);
   if (!box.children.length) add("No clear pattern yet", "I need to see at least one death from beginning to end.", "Record a full match in the replay viewer and add it here.");
-  if (!report.coach?.deaths && report.moments.length < 12) make(box, "p", "note", `From ${plural(report.moments.length, "moment")}. Add a full match for advice you can trust.`);
+  if (report.moments.length && !report.coach?.deaths && report.moments.length < 12) make(box, "p", "note", `From ${plural(report.moments.length, "moment")}. Add a full match for advice you can trust.`);
   explain(box);
   refresh();
   $("hint").textContent = "Press Watch to see the clip. Point at a tip to see the place on the map.";
@@ -371,7 +465,7 @@ async function start() {
   for (const [id, kind] of [["pick-died", "death"], ["pick-killed", "kill"]]) $(id).onclick = () => { const e = clicked; mark(kind); place(e); };
   $("not-me").onclick = chooseMe;
   $("review-next").onclick = () => next(); $("review-stop").onclick = endReview;
-  $("edit").onclick = () => { endReview(); report = null; $("work").classList.remove("auto"); refresh(); };
+  $("edit").onclick = () => { endReview(); report = null; $("work").classList.remove("auto"); document.querySelector(".side").prepend(document.querySelector(".mini")); refresh(); };
   $("again").onclick = () => { $("choose").hidden = true; $("add").hidden = false; };
   $("undo").onclick = () => { if (waiting) waiting = null; else moments.pop(); $("whys").hidden = true; report = null; save(); refresh(); };
   $("insights").onclick = analyse;

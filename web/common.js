@@ -421,6 +421,7 @@ const GUIDES = {
     "Click anywhere on the floor to see its blind spots: blue is what you can see from there, red is where an enemy could hide."]],
   "/replay": ["Your coach", ["Open your match in VALORANT's replay viewer, follow yourself, and record the screen in 1080p. Add the recording here. That's all you do.",
     "The coach watches it, finds your kills and deaths, and explains what went wrong. Press Play my review to see each one with its comment.",
+    "Deaths and Kills show every fight: the time left, health, bullets, abilities and what to do better. Abilities shows what you leave unused. Rounds lists the whole match.",
     "If it watched the wrong player, press That's not me and choose yourself. It will remember you. Your video never leaves this computer."]],
   "/utility": ["Where they use their abilities", ["Fill in the question at the top: which team, what type of ability, which map and side.",
     "Each pin is one use of an ability, placed where the player stood. The beam shows where they were aiming.",
